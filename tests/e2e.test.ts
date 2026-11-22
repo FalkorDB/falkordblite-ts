@@ -55,24 +55,24 @@ describe('ephemeral mode', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Platform package Redis
+// Platform package Valkey
 // ---------------------------------------------------------------------------
 
-function packagedRedisServer(): string | undefined {
+function packagedValkeyServer(): string | undefined {
   try {
     const key = BinaryManager.detectPlatform();
-    const bin = join(dirname(require.resolve(`@falkordblite/${key}/package.json`)), 'bin', 'redis-server');
+    const bin = join(dirname(require.resolve(`@falkordblite/${key}/package.json`)), 'bin', 'valkey-server');
     return existsSync(bin) ? bin : undefined;
   } catch {
     return undefined;
   }
 }
 
-const packagedRedis = packagedRedisServer();
+const packagedValkey = packagedValkeyServer();
 
-(packagedRedis ? describe : describe.skip)('platform package Redis', () => {
-  it('starts the bundled redis-server with the default module and runs a query', async () => {
-    const db = await openTracked({ redisServerPath: packagedRedis });
+(packagedValkey ? describe : describe.skip)('platform package Valkey', () => {
+  it('starts the bundled valkey-server with the default module and runs a query', async () => {
+    const db = await openTracked({ valkeyServerPath: packagedValkey });
     try {
       const result = await db.selectGraph('bundled').query<{ n: number }>(
         'CREATE (:Node {v: 1}) WITH 1 AS x MATCH (n:Node) RETURN count(n) AS n',

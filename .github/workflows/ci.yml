@@ -26,29 +26,30 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      - name: Install FalkorDB runtime dependency (Ubuntu)
+      - name: Build valkey-server (Ubuntu)
         if: runner.os == 'Linux'
         run: |
+          set -euo pipefail
+          VALKEY_VERSION=9.2.2
           sudo apt-get update
           sudo apt-get install -y libgomp1
+          curl --fail --location --silent --show-error \
+            -o "valkey-${VALKEY_VERSION}.tar.gz" \
+            "https://github.com/valkey-io/valkey/archive/refs/tags/${VALKEY_VERSION}.tar.gz"
+          tar xzf "valkey-${VALKEY_VERSION}.tar.gz"
+          cd "valkey-${VALKEY_VERSION}"
+          make valkey-server -j"$(nproc)"
+          sudo install -m 0755 src/valkey-server /usr/local/bin/valkey-server
 
-      - name: Install redis-server and dependencies (macOS)
+      - name: Install valkey-server and dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install redis libomp
+        run: brew install valkey libomp
 
-      - name: Verify redis-server version (macOS)
-        if: runner.os == 'macOS'
-        run: redis-server --version
+      - name: Verify valkey-server version
+        run: valkey-server --version
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Use bundled redis-server (Ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          redis_bin="$GITHUB_WORKSPACE/node_modules/@falkordblite/linux-x64/bin"
-          "$redis_bin/redis-server" --version
-          echo "$redis_bin" >> "$GITHUB_PATH"
 
       - name: Build
         run: npm run build

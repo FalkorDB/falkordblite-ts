@@ -7,7 +7,7 @@
 [![node](https://img.shields.io/node/v/falkordblite.svg)](package.json)
 
 Embedded FalkorDB for Node.js/TypeScript. Zero-config graph database that runs
-locally (redis-server + FalkorDB module) and connects over a Unix socket.
+locally (valkey-server + FalkorDB module) and connects over a Unix socket.
 
 ## Quick start
 
@@ -25,14 +25,14 @@ await db.close();
 npm install falkordblite
 ```
 
-The package uses the newer of `redis-server` on your `PATH` and the pre-built
-Redis binary in the platform package (the system binary wins ties), so an
-older system Redis does not block the module and an older bundle does not
-replace a newer system Redis. It uses a bundled FalkorDB module only when its
+The package uses the newer of `valkey-server` on your `PATH` and the pre-built
+Valkey binary in the platform package (the system binary wins ties), so an
+older system Valkey does not block the module and an older bundle does not
+replace a newer system Valkey. It uses a bundled FalkorDB module only when its
 release matches the configured version; otherwise, it downloads the requested
 module.
 
-The platform packages bundle Redis 8.10.3 and FalkorDB 6.4.0.
+The platform packages bundle Valkey 9.2.2 and FalkorDB 6.4.0.
 
 If you also want to connect to remote servers, install the upstream client:
 
@@ -55,7 +55,7 @@ See the `examples/` directory:
 ### `FalkorDB.open(options?)`
 
 Create a new embedded FalkorDB instance. This resolves binaries, generates a
-redis.conf, starts a local redis-server process, and connects a falkordb client.
+valkey.conf, starts a local valkey-server process, and connects a falkordb client.
 
 Returns: `Promise<FalkorDB>`
 
@@ -71,7 +71,7 @@ Returns: `Promise<FalkorDB>`
 ### `FalkorDB` getters
 
 - `socketPath: string` - Unix socket path for the embedded server
-- `pid: number | undefined` - redis-server PID
+- `pid: number | undefined` - valkey-server PID
 - `isRunning: boolean` - whether the server is still alive
 
 ### Graph API (from `falkordb`)
@@ -95,15 +95,15 @@ These are not required for normal usage but can help with custom embedding.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `path` | `string` | temp dir | Data directory for persistence. If set, periodic snapshots are enabled. |
-| `redisServerPath` | `string` | auto | Custom redis-server binary path. |
+| `valkeyServerPath` | `string` | auto | Custom valkey-server binary path. |
 | `modulePath` | `string` | auto | Custom FalkorDB module (.so) path. |
 | `maxMemory` | `string` | unset | Redis maxmemory, e.g. `"256mb"`. |
 | `logLevel` | `'debug' \| 'verbose' \| 'notice' \| 'warning'` | unset | Redis log level. |
 | `logFile` | `string` | stdout | Redis log file path. |
 | `timeout` | `number` | `10000` | Startup timeout in milliseconds. |
-| `additionalConfig` | `Record<string, string>` | none | Extra redis.conf key/value pairs. |
+| `additionalConfig` | `Record<string, string>` | none | Extra valkey.conf key/value pairs. |
 | `falkordbVersion` | `string` | `v6.4.0` | FalkorDB module release tag to download. |
-| `inheritStdio` | `boolean` | `false` | Pipe redis-server stdout/stderr to the parent. |
+| `inheritStdio` | `boolean` | `false` | Pipe valkey-server stdout/stderr to the parent. |
 
 Tip: use `additionalConfig` to set a TCP port (for external tools) by adding
 `{ port: '6379' }`.
@@ -141,7 +141,7 @@ const db = await FalkorDB.connect({
 | --- | --- |
 | Linux x64 | ✅ Fully supported (pre-built module available) |
 | macOS arm64 | ✅ Fully supported (pre-built module available) |
-| macOS x64 | Use system redis-server + custom module path |
+| macOS x64 | Use system valkey-server + custom module path |
 | Windows | Use WSL2 or a remote server |
 
 ## Troubleshooting
