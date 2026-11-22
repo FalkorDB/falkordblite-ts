@@ -31,6 +31,11 @@ jobs:
             platform: darwin-arm64
             falkordb_asset: falkordb-macos-arm64v8.so
     runs-on: ${{ matrix.os }}
+    env:
+      VALKEY_VERSION: ${{ inputs.valkey_version }}
+      FALKORDB_VERSION: ${{ inputs.falkordb_version }}
+      PLATFORM: ${{ matrix.platform }}
+      FALKORDB_ASSET: ${{ matrix.falkordb_asset }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -38,33 +43,44 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
+      - name: Validate version inputs
+        run: |
+          set -euo pipefail
+          if [[ ! "${VALKEY_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid valkey_version: ${VALKEY_VERSION}" >&2
+            exit 1
+          fi
+          if [[ ! "${FALKORDB_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid falkordb_version: ${FALKORDB_VERSION} (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+
       - name: Build Valkey from source
         run: |
           set -euo pipefail
-          VALKEY_TARBALL="valkey-${{ inputs.valkey_version }}.tar.gz"
+          VALKEY_TARBALL="valkey-${VALKEY_VERSION}.tar.gz"
 
           curl --fail --location --silent --show-error \
             -o "${VALKEY_TARBALL}" \
-            "https://github.com/valkey-io/valkey/archive/refs/tags/${{ inputs.valkey_version }}.tar.gz"
+            "https://github.com/valkey-io/valkey/archive/refs/tags/${VALKEY_VERSION}.tar.gz"
 
           tar xzf "${VALKEY_TARBALL}"
-          cd "valkey-${{ inputs.valkey_version }}"
+          cd "valkey-${VALKEY_VERSION}"
           make valkey-server -j"$(getconf _NPROCESSORS_ONLN)"
-          mkdir -p "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin"
-          cp src/valkey-server "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/"
-          chmod +x "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/valkey-server"
+          mkdir -p "$GITHUB_WORKSPACE/packages/${PLATFORM}/bin"
+          cp src/valkey-server "$GITHUB_WORKSPACE/packages/${PLATFORM}/bin/"
+          chmod +x "$GITHUB_WORKSPACE/packages/${PLATFORM}/bin/valkey-server"
 
       - name: Download FalkorDB module
         run: |
           set -euo pipefail
-          FALKORDB_DIR="packages/${{ matrix.platform }}/bin"
+          FALKORDB_DIR="packages/${PLATFORM}/bin"
           mkdir -p "${FALKORDB_DIR}"
           FALKORDB_SO="${FALKORDB_DIR}/falkordb.so"
-          FALKORDB_ASSET="${{ matrix.falkordb_asset }}"
 
           curl --fail --location --silent --show-error \
             -o "${FALKORDB_SO}" \
-            "https://github.com/FalkorDB/FalkorDB/releases/download/${{ inputs.falkordb_version }}/${FALKORDB_ASSET}"
+            "https://github.com/FalkorDB/FalkorDB/releases/download/${FALKORDB_VERSION}/${FALKORDB_ASSET}"
 
           if [[ "${{ matrix.platform }}" == "linux-x64" ]]; then
             # Remove non-runtime ELF symbols to keep the npm tarball within size limits.
@@ -179,13 +195,10 @@ jobs:
 
       - name: Generate license files and NOTICE
         env:
-          REDIS_VERSION: ${{ inputs.redis_version }}
-          FALKORDB_VERSION: ${{ inputs.falkordb_version }}
-          PLATFORM: ${{ matrix.platform }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ./packages/update-license-files.sh "${REDIS_VERSION}" "${FALKORDB_VERSION}" "${PLATFORM}"
+          ./packages/update-license-files.sh "${VALKEY_VERSION}" "${FALKORDB_VERSION}" "${PLATFORM}"
           cat "packages/${PLATFORM}/NOTICE"
 
       - name: Update npm
@@ -214,11 +227,16 @@ jobs:
       - name: Verify package contents
         run: |
           set -euo pipefail
-          cd "packages/${{ matrix.platform }}"
+          cd "packages/${PLATFORM}"
           contents="$(npm pack --dry-run --json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"))[0]; console.log(p.files.map(f=>f.path).join("\n"))')"
           echo "$contents"
-          for f in bin/redis-server bin/falkordb.so LICENSE LICENSE-REDIS.txt LICENSE-FALKORDB LICENSE-SSPL LICENSE-AGPL LICENSE-FALKORDB-SSPL LICENSE-FALKORDB-AGPL THIRD-PARTY-NOTICES.txt NOTICE; do
+          for f in bin/valkey-server bin/falkordb.so LICENSE LICENSE-VALKEY LICENSE-FALKORDB LICENSE-SSPL LICENSE-AGPL LICENSE-FALKORDB-SSPL LICENSE-FALKORDB-AGPL THIRD-PARTY-NOTICES.txt NOTICE; do
             grep -qx "$f" <<<"$contents" || { echo "Missing $f in package"; exit 1; }
+          done
+          grep -q "Valkey ${VALKEY_VERSION}" NOTICE
+          grep -q "FalkorDB ${FALKORDB_VERSION}" NOTICE
+          for marker in "REDISCONTRIBUTIONS.txt" "Lua CJSON" "Lua BitOp" "Marc Alexander Lehmann" "libuv" "s2geometry" "ScalableVectorSearch"; do
+            grep -q "$marker" THIRD-PARTY-NOTICES.txt || { echo "Missing notice marker: $marker" >&2; exit 1; }
           done
 
       - name: Publish
