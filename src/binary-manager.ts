@@ -304,7 +304,13 @@ export class BinaryManager {
 
     const release = this.falkordbVersion.replace(/^v/, '');
     const packageVersion = packageInfo.version.replace(/-build\.\d+$/, '');
-    if (packageVersion.endsWith(`-falkordb.${release}`)) {
+    const expectedSuffix = `-falkordb.${release}`;
+    const suffixIndex = packageVersion.lastIndexOf(expectedSuffix);
+    const suffixEnd = suffixIndex + expectedSuffix.length;
+    if (
+      suffixIndex > 0 &&
+      (suffixEnd === packageVersion.length || packageVersion[suffixEnd] === '-')
+    ) {
       const npmBin = join(dirname(packageJsonPath), 'bin', PLATFORMS[key].moduleName);
       if (existsSync(npmBin)) return npmBin;
     }

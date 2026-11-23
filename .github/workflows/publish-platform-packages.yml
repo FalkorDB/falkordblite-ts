@@ -221,6 +221,7 @@ jobs:
           FALKORDB_VERSION: ${{ inputs.falkordb_version }}
           PACKAGE_REVISION: ${{ inputs.package_revision }}
         run: |
+          set -euo pipefail
           cd "packages/${{ matrix.platform }}"
           if [[ ! "$PACKAGE_REVISION" =~ ^(0|[1-9][0-9]*)$ ]]; then
             echo "::error::Package revision must be a non-negative integer"
@@ -259,6 +260,10 @@ jobs:
             "Rust standard library bundled by RediSearch (LICENSE-APACHE)" \
             "Rust standard library bundled by RediSearch (LICENSE-MIT)" \
             "The Rust Project Contributors" \
+            "COPYRIGHT-library.html" \
+            "Copyright notices for The Rust Standard Library" \
+            "Out-of-tree dependencies" \
+            "aho-corasick-1.1.4" \
             "FalkorDB Rust crate: lazy_static " \
             "FalkorDB Rust crate: roaring "
           do
