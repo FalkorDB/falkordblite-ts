@@ -64,11 +64,17 @@ describe('ephemeral mode', () => {
 // Platform package Valkey
 // ---------------------------------------------------------------------------
 
-function packagedValkeyServer(): string | undefined {
+function packagedPlatformBinaries():
+  | { valkeyServerPath: string; falkordbModulePath: string }
+  | undefined {
   try {
     const key = BinaryManager.detectPlatform();
-    const bin = join(dirname(require.resolve(`@falkordblite/${key}/package.json`)), 'bin', 'valkey-server');
-    return existsSync(bin) ? bin : undefined;
+    const binDir = join(dirname(require.resolve(`@falkordblite/${key}/package.json`)), 'bin');
+    const valkeyServerPath = join(binDir, 'valkey-server');
+    const falkordbModulePath = join(binDir, 'falkordb.so');
+    return existsSync(valkeyServerPath) && existsSync(falkordbModulePath)
+      ? { valkeyServerPath, falkordbModulePath }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -96,21 +102,25 @@ function legacyRedisServer(): string | undefined {
   );
 }
 
-const packagedValkey = packagedValkeyServer();
+const packagedBinaries = packagedPlatformBinaries();
 
-(packagedValkey ? describe : describe.skip)('platform package Valkey', () => {
-  it('starts the bundled valkey-server with the default module and runs a query', async () => {
-    const db = await openTracked({ valkeyServerPath: packagedValkey });
-    try {
-      const result = await db.selectGraph('bundled').query<{ n: number }>(
-        'CREATE (:Node {v: 1}) WITH 1 AS x MATCH (n:Node) RETURN count(n) AS n',
-      );
-      expect(result.data).toEqual([{ n: 1 }]);
-    } finally {
-      await db.close();
-    }
+if (packagedBinaries) {
+  describe('platform package Valkey', () => {
+    it('starts the bundled valkey-server and module and runs a query', async () => {
+      const db = await openTracked(packagedBinaries);
+      try {
+        const result = await db.selectGraph('bundled').query<{ n: number }>(
+          'CREATE (:Node {v: 1}) WITH 1 AS x MATCH (n:Node) RETURN count(n) AS n',
+        );
+        expect(result.data).toEqual([{ n: 1 }]);
+      } finally {
+        await db.close();
+      }
+    });
   });
-});
+} else {
+  describe.skip('platform package Valkey', () => {});
+}
 
 // ---------------------------------------------------------------------------
 // Full lifecycle
