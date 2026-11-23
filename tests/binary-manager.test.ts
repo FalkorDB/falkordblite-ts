@@ -277,6 +277,19 @@ describe('BinaryManager', () => {
       }));
       expect(upgraded.getFalkorDBModulePath()).toBe(await realpath(packagedModule));
 
+      const collidingCustomRelease = 'v6.2.0-license.1';
+      const collidingCustomCache = cachedModulePath(
+        join(dir, 'cache'),
+        collidingCustomRelease,
+      );
+      await mkdir(dirname(collidingCustomCache), { recursive: true });
+      await writeFile(collidingCustomCache, 'custom release');
+      const customRelease = new IsolatedBinaryManager({
+        ...options,
+        falkordbVersion: collidingCustomRelease,
+      });
+      expect(customRelease.getFalkorDBModulePath()).toBe(collidingCustomCache);
+
       const bundledValkey = join(packageDir, 'bin', 'valkey-server');
       await writeFile(bundledValkey, '');
       const systemValkey = jest.spyOn(IsolatedBinaryManager, 'findInSystemPath');

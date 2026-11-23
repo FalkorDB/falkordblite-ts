@@ -303,13 +303,15 @@ export class BinaryManager {
     }
 
     const release = this.falkordbVersion.replace(/^v/, '');
-    const packageVersion = packageInfo.version.replace(/-build\.\d+$/, '');
-    const expectedSuffix = `-falkordb.${release}`;
-    const suffixIndex = packageVersion.lastIndexOf(expectedSuffix);
-    const suffixEnd = suffixIndex + expectedSuffix.length;
+    const packageRelease = /-falkordb\.(.+)$/.exec(packageInfo.version)?.[1];
+    const packagingRevision = packageRelease?.match(/^(.*)-(?:license|build)\.\d+$/);
+    const packagedRelease = packagingRevision?.[1] ?? packageRelease;
+    const isPlainRelease = /^\d+\.\d+\.\d+$/.test(release);
+    const isPlainRevisionBase =
+      !!packagingRevision && /^\d+\.\d+\.\d+$/.test(packagingRevision[1]);
     if (
-      suffixIndex > 0 &&
-      (suffixEnd === packageVersion.length || packageVersion[suffixEnd] === '-')
+      (packagedRelease === release && (!packagingRevision || isPlainRelease)) ||
+      (!!packagingRevision && packageRelease === release && !isPlainRevisionBase)
     ) {
       const npmBin = join(dirname(packageJsonPath), 'bin', PLATFORMS[key].moduleName);
       if (existsSync(npmBin)) return npmBin;
