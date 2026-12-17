@@ -35,7 +35,7 @@ describe('ephemeral mode', () => {
     expect(db.isRunning).toBe(false);
   });
 
-  it('starts FalkorDB 6.2.1 by default', async () => {
+  it('starts FalkorDB 6.4.0 by default', async () => {
     const db = await openTracked();
     const client = await FalkorDBClient.connect({
       socket: { path: db.socketPath },
@@ -45,7 +45,7 @@ describe('ephemeral mode', () => {
       const connection = await client.connection;
       const modules = await connection.sendCommand(['MODULE', 'LIST']);
       expect(modules).toEqual(expect.arrayContaining([
-        expect.arrayContaining(['name', 'graph', 'ver', 60201]),
+        expect.arrayContaining(['name', 'graph', 'ver', 60400]),
       ]));
     } finally {
       await client.close();
@@ -223,11 +223,14 @@ describe('multiple graphs in one database', () => {
 // ---------------------------------------------------------------------------
 
 describe('persistence', () => {
-  it('data survives close and reopen', async () => {
+  it.each([
+    ['the default version', undefined],
+    ['v6.2.1', 'v6.2.1'],
+  ])('data written by %s survives reopen on the default version', async (_, falkordbVersion) => {
     const dbPath = await makeTempDir('falkordblite-persist-');
 
     // Phase 1: write data
-    const db1 = await openTracked({ path: dbPath });
+    const db1 = await openTracked({ path: dbPath, falkordbVersion });
     const g1 = db1.selectGraph('persist');
     await g1.query(
       'CREATE (:Item {id:1}), (:Item {id:2}), (:Item {id:3})',

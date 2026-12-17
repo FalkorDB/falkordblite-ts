@@ -26,23 +26,29 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      - name: Install redis-server and dependencies (Ubuntu)
+      - name: Install FalkorDB runtime dependency (Ubuntu)
         if: runner.os == 'Linux'
         run: |
-          curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/redis.list
           sudo apt-get update
-          sudo apt-get install -y redis-server libgomp1
+          sudo apt-get install -y libgomp1
 
       - name: Install redis-server and dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install redis libomp
 
-      - name: Verify redis-server version
+      - name: Verify redis-server version (macOS)
+        if: runner.os == 'macOS'
         run: redis-server --version
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Use bundled redis-server (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          redis_bin="$GITHUB_WORKSPACE/node_modules/@falkordblite/linux-x64/bin"
+          "$redis_bin/redis-server" --version
+          echo "$redis_bin" >> "$GITHUB_PATH"
 
       - name: Build
         run: npm run build
