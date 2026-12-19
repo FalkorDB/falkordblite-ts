@@ -201,9 +201,16 @@ jobs:
           echo "package_version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Publish
+        env:
+          PACKAGE_NAME: "@falkordblite/${{ matrix.platform }}"
+          PACKAGE_VERSION: ${{ steps.package-version.outputs.package_version }}
         run: |
           cd "packages/${{ matrix.platform }}"
-          npm publish --access public --tag next --provenance
+          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version >/dev/null 2>&1; then
+            echo "Package version already exists; verifying the published artifact."
+          else
+            npm publish --access public --tag next --provenance
+          fi
 
       - name: Verify published package is downloadable
         env:
@@ -230,5 +237,6 @@ jobs:
           EXPECTED_SHA="$(npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" dist.shasum)"
           ACTUAL_SHA="$(shasum -a 1 "$TARBALL" | awk '{print $1}')"
           [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]]
-          tar -tzf "$TARBALL" | grep -Fxq 'package/bin/valkey-server'
-          tar -tzf "$TARBALL" | grep -Fxq 'package/bin/falkordb.so'
+          tar -tzf "$TARBALL" > "$RUNNER_TEMP/package-files.txt"
+          grep -Fx 'package/bin/valkey-server' "$RUNNER_TEMP/package-files.txt" >/dev/null
+          grep -Fx 'package/bin/falkordb.so' "$RUNNER_TEMP/package-files.txt" >/dev/null
