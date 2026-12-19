@@ -1,38 +1,31 @@
 #!/usr/bin/env bash
-# Fetch license texts from the exact Redis and FalkorDB sources being bundled.
+# Fetch license texts from the exact Valkey and FalkorDB sources being bundled.
 #
-# Usage: packages/update-license-files.sh <redis_version> <falkordb_version> [platform...]
-# Example: packages/update-license-files.sh 8.10.3 v6.2.0
-# Requires: Redis >= 8.0.0, FalkorDB >= v6.2.0, curl, Python >= 3.9, and cargo.
+# Usage: packages/update-license-files.sh <valkey_version> <falkordb_version> [platform...]
+# Example: packages/update-license-files.sh 9.2.2 v6.4.0
+# Requires: curl, Python >= 3.9, and cargo.
 #
 # Must be re-run (and the result committed) whenever the bundled versions change.
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-  echo "Usage: $0 <redis_version> <falkordb_version> [platform...]" >&2
+  echo "Usage: $0 <valkey_version> <falkordb_version> [platform...]" >&2
   exit 1
 fi
 
-REDIS_VERSION="$1"
+VALKEY_VERSION="$1"
 FALKORDB_VERSION="$2"
 shift 2
-MACOS_LLVM_VERSION="${MACOS_LLVM_VERSION:-23.1.5}"
-MACOS_OPENSSL_VERSION="${MACOS_OPENSSL_VERSION:-3.5.9}"
-LINUX_LLVM_VERSION="${LINUX_LLVM_VERSION:-23.1.6}"
+MACOS_LLVM_VERSION="${MACOS_LLVM_VERSION:-}"
+MACOS_OPENSSL_VERSION="${MACOS_OPENSSL_VERSION:-}"
+LINUX_LLVM_VERSION="${LINUX_LLVM_VERSION:-}"
 
-if [[ ! "$REDIS_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Invalid redis_version: $REDIS_VERSION" >&2
+if [[ ! "$VALKEY_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Invalid valkey_version: $VALKEY_VERSION" >&2
   exit 1
 fi
 if [[ ! "$FALKORDB_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Invalid falkordb_version: $FALKORDB_VERSION (expected vX.Y.Z)" >&2
-  exit 1
-fi
-
-# Platform LICENSE documents Redis 8.x's RSALv2/SSPLv1/AGPLv3 tri-license.
-IFS=. read -r redis_major _ _ <<<"${REDIS_VERSION}"
-if (( redis_major < 8 )); then
-  echo "redis_version must be >= 8.0.0 (got $REDIS_VERSION)" >&2
   exit 1
 fi
 
@@ -92,8 +85,44 @@ for platform in "${PLATFORMS[@]}"; do
   esac
 done
 
-REDIS_TREE="https://github.com/redis/redis/tree/${REDIS_VERSION}"
-REDIS_ARCHIVE="https://github.com/redis/redis/archive/refs/tags/${REDIS_VERSION}.tar.gz"
+toolchain_version() {
+  python3 -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    mapping = json.load(f)
+try:
+    value = mapping[sys.argv[2]][sys.argv[3]][sys.argv[4]]
+except KeyError:
+    raise SystemExit(f"No reviewed toolchain mapping for {sys.argv[2]}/{sys.argv[3]}/{sys.argv[4]}")
+print(value)
+' "${PACKAGES_DIR}/toolchain-versions.json" "${FALKORDB_VERSION}" "$1" "$2"
+}
+
+if [[ " ${PLATFORMS[*]} " == *" linux-x64 "* ]]; then
+  expected_linux_llvm_version="$(toolchain_version linux-x64 llvm)"
+  if [[ -n "${LINUX_LLVM_VERSION}" && "${LINUX_LLVM_VERSION}" != "${expected_linux_llvm_version}" ]]; then
+    echo "linux_llvm_version must be ${expected_linux_llvm_version} for ${FALKORDB_VERSION}" >&2
+    exit 1
+  fi
+  LINUX_LLVM_VERSION="${expected_linux_llvm_version}"
+fi
+if [[ " ${PLATFORMS[*]} " == *" darwin-arm64 "* ]]; then
+  expected_macos_llvm_version="$(toolchain_version darwin-arm64 llvm)"
+  expected_macos_openssl_version="$(toolchain_version darwin-arm64 openssl)"
+  if [[ -n "${MACOS_LLVM_VERSION}" && "${MACOS_LLVM_VERSION}" != "${expected_macos_llvm_version}" ]]; then
+    echo "macos_llvm_version must be ${expected_macos_llvm_version} for ${FALKORDB_VERSION}" >&2
+    exit 1
+  fi
+  if [[ -n "${MACOS_OPENSSL_VERSION}" && "${MACOS_OPENSSL_VERSION}" != "${expected_macos_openssl_version}" ]]; then
+    echo "macos_openssl_version must be ${expected_macos_openssl_version} for ${FALKORDB_VERSION}" >&2
+    exit 1
+  fi
+  MACOS_LLVM_VERSION="${expected_macos_llvm_version}"
+  MACOS_OPENSSL_VERSION="${expected_macos_openssl_version}"
+fi
+
+VALKEY_TREE="https://github.com/valkey-io/valkey/tree/${VALKEY_VERSION}"
+VALKEY_ARCHIVE="https://github.com/valkey-io/valkey/archive/refs/tags/${VALKEY_VERSION}.tar.gz"
 FALKORDB_TREE="https://github.com/FalkorDB/FalkorDB/tree/${FALKORDB_VERSION}"
 FALKORDB_ARCHIVE="https://github.com/FalkorDB/FalkorDB/archive/refs/tags/${FALKORDB_VERSION}.tar.gz"
 
@@ -104,15 +133,15 @@ fetch() {
   curl --fail --location --silent --show-error -o "$2" "$1"
 }
 
-fetch "${REDIS_ARCHIVE}" "$TMP_DIR/redis.tar.gz"
+fetch "${VALKEY_ARCHIVE}" "$TMP_DIR/valkey.tar.gz"
 fetch "${FALKORDB_ARCHIVE}" "$TMP_DIR/falkordb.tar.gz"
 
-REDIS_VERSION="$REDIS_VERSION" \
+VALKEY_VERSION="$VALKEY_VERSION" \
 FALKORDB_VERSION="$FALKORDB_VERSION" \
 MACOS_LLVM_VERSION="$MACOS_LLVM_VERSION" \
 MACOS_OPENSSL_VERSION="$MACOS_OPENSSL_VERSION" \
 LINUX_LLVM_VERSION="$LINUX_LLVM_VERSION" \
-REDIS_TREE="$REDIS_TREE" \
+VALKEY_TREE="$VALKEY_TREE" \
 TMP_DIR="$TMP_DIR" \
 PLATFORMS_CSV="$(IFS=,; echo "${PLATFORMS[*]}")" \
 python3 - <<'PY'
@@ -133,12 +162,12 @@ from urllib.parse import urljoin
 from urllib.error import HTTPError
 import urllib.request
 
-redis_version = os.environ["REDIS_VERSION"]
+valkey_version = os.environ["VALKEY_VERSION"]
 falkordb_version = os.environ["FALKORDB_VERSION"]
 macos_llvm_version = os.environ["MACOS_LLVM_VERSION"]
 macos_openssl_version = os.environ["MACOS_OPENSSL_VERSION"]
 linux_llvm_version = os.environ["LINUX_LLVM_VERSION"]
-redis_tree = os.environ["REDIS_TREE"]
+valkey_tree = os.environ["VALKEY_TREE"]
 tmp_dir = os.environ["TMP_DIR"]
 platforms = [p for p in os.environ["PLATFORMS_CSV"].split(",") if p]
 github_token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -223,7 +252,7 @@ def maybe_annotate_malformed_agpl(rel_path: str, text: str) -> str:
             "Section 13) rather than the GNU Affero General Public License v3 "
             "(AGPLv3 Section 13: Remote Network Interaction). The upstream file "
             "is reproduced unchanged below. For the canonical AGPLv3 text, see "
-            "LICENSE-AGPL and LICENSE-REDIS.txt in this package.]\n\n"
+            "LICENSE-AGPL in this package.]\n\n"
         )
         return note + text
     return text
@@ -355,10 +384,30 @@ def parse_cargo_lock_sources(
     return out
 
 
+def find_cargo_lock_path(workspace_dir: str, source_root: str) -> str:
+    source_root = os.path.realpath(source_root)
+    lock_root = os.path.realpath(workspace_dir)
+    while os.path.commonpath([source_root, lock_root]) == source_root:
+        lock_path = os.path.join(lock_root, "Cargo.lock")
+        if os.path.isfile(lock_path):
+            return lock_path
+        if lock_root == source_root:
+            break
+        parent = os.path.dirname(lock_root)
+        lock_root = parent
+    raise SystemExit(
+        f"No Cargo.lock found for workspace at {workspace_dir} "
+        f"within source archive {source_root}"
+    )
+
+
 def resolve_cargo_runtime_crates(
-    workspace_dir: str, package_name: str, target_triple: str
+    workspace_dir: str,
+    package_name: str,
+    target_triple: str,
+    source_root: str | None = None,
 ) -> set[tuple[str, str, str]]:
-    lock_path = os.path.join(workspace_dir, "Cargo.lock")
+    lock_path = find_cargo_lock_path(workspace_dir, source_root or workspace_dir)
     with open(lock_path, encoding="utf-8") as f:
         lock_sources = parse_cargo_lock_sources(f.read())
     output = subprocess.check_output(
@@ -439,36 +488,33 @@ if "darwin-arm64" in platforms:
     if not re.fullmatch(r"\d+\.\d+\.\d+", macos_openssl_version):
         raise SystemExit(f"Invalid macOS OpenSSL version: {macos_openssl_version}")
 
-# 1. Extract Redis license files, dynamically discovered deps/*, embedded Lua modules, and src/.
-with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_tf:
-    prefix = f"redis-{redis_version}/"
+# 1. Extract Valkey's license, embedded dependencies, Lua modules, and src/ notices.
+with tarfile.open(os.path.join(tmp_dir, "valkey.tar.gz"), mode="r:gz") as valkey_tf:
+    prefix = f"valkey-{valkey_version}/"
     members_by_rel = {
         m.name[len(prefix) :]: m
-        for m in redis_tf.getmembers()
+        for m in valkey_tf.getmembers()
         if m.isfile() and m.name.startswith(prefix)
     }
 
-    def read_redis_text(rel_path: str) -> str:
+    def read_valkey_text(rel_path: str) -> str:
         member = members_by_rel.get(rel_path)
         if member is None:
-            raise SystemExit(f"Missing expected file in Redis archive: {rel_path}")
-        extracted = redis_tf.extractfile(member)
+            raise SystemExit(f"Missing expected file in Valkey archive: {rel_path}")
+        extracted = valkey_tf.extractfile(member)
         if extracted is None:
-            raise SystemExit(f"Unable to read file in Redis archive: {rel_path}")
+            raise SystemExit(f"Unable to read file in Valkey archive: {rel_path}")
         return extracted.read().decode("utf-8", "replace")
 
-    license_redis = read_redis_text("LICENSE.txt")
-    redis_contributions = read_redis_text("REDISCONTRIBUTIONS.txt")
-    with open(os.path.join(tmp_dir, "LICENSE-REDIS.txt"), "w", encoding="utf-8") as f:
-        f.write(license_redis)
-    with open(os.path.join(tmp_dir, "REDISCONTRIBUTIONS.txt"), "w", encoding="utf-8") as f:
-        f.write(redis_contributions)
+    license_valkey = read_valkey_text("COPYING")
+    with open(os.path.join(tmp_dir, "LICENSE-VALKEY"), "w", encoding="utf-8") as f:
+        f.write(license_valkey)
 
     common_sections.append(
         format_notice(
-            "Redis BSD-3-Clause contributions (REDISCONTRIBUTIONS.txt)",
-            f"{redis_tree}/REDISCONTRIBUTIONS.txt",
-            redis_contributions,
+            "Valkey license (COPYING)",
+            f"{valkey_tree}/COPYING",
+            license_valkey,
         )
     )
 
@@ -481,7 +527,7 @@ with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_t
         "bench",
         "benches",
     }
-    redis_dep_dirs = sorted(
+    valkey_dep_dirs = sorted(
         {
             PurePosixPath(rel_path).parts[1]
             for rel_path in members_by_rel
@@ -489,14 +535,23 @@ with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_t
             and PurePosixPath(rel_path).parts[0] == "deps"
         }
     )
-    required_redis_deps = {"fpconv", "hdr_histogram", "hiredis", "jemalloc", "linenoise", "lua"}
-    missing_redis_deps = required_redis_deps - set(redis_dep_dirs)
-    if missing_redis_deps:
+    required_valkey_deps = {
+        "fast_float",
+        "fpconv",
+        "hdr_histogram",
+        "jemalloc",
+        "libvalkey",
+        "linenoise",
+        "lua",
+        "lz4",
+    }
+    missing_valkey_deps = required_valkey_deps - set(valkey_dep_dirs)
+    if missing_valkey_deps:
         raise SystemExit(
-            f"Missing expected Redis deps/ directories: {sorted(missing_redis_deps)}"
+            f"Missing expected Valkey deps/ directories: {sorted(missing_valkey_deps)}"
         )
 
-    for dep_dir in redis_dep_dirs:
+    for dep_dir in valkey_dep_dirs:
         dep_prefix = f"deps/{dep_dir}/"
         dep_notice_files = [
             rel_path
@@ -512,9 +567,9 @@ with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_t
             for rel_path in dep_notice_files:
                 common_sections.append(
                     format_notice(
-                        f"Redis dependency: {dep_dir} ({rel_path})",
-                        f"{redis_tree}/{rel_path}",
-                        read_redis_text(rel_path),
+                        f"Valkey dependency: {dep_dir} ({rel_path})",
+                        f"{valkey_tree}/{rel_path}",
+                        read_valkey_text(rel_path),
                     )
                 )
         else:
@@ -529,30 +584,30 @@ with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_t
                     continue
                 fname = PurePosixPath(rel_path).name
                 if fname.lower().startswith("readme"):
-                    readme_txt = read_redis_text(rel_path)
+                    readme_txt = read_valkey_text(rel_path)
                     if re.search(r"copyright|license", readme_txt, re.I):
                         seen_dep_snippets.add(rel_path)
                         common_sections.append(
                             format_notice(
-                                f"Redis dependency: {dep_dir} ({rel_path})",
-                                f"{redis_tree}/{rel_path}",
+                                f"Valkey dependency: {dep_dir} ({rel_path})",
+                                f"{valkey_tree}/{rel_path}",
                                 readme_txt,
                             )
                         )
                 elif rel_path.endswith((".c", ".h", ".hpp", ".cc", ".cpp")):
-                    snippet = extract_comment_notice(read_redis_text(rel_path))
+                    snippet = extract_comment_notice(read_valkey_text(rel_path))
                     if snippet and snippet not in seen_dep_snippets:
                         seen_dep_snippets.add(snippet)
                         common_sections.append(
                             format_notice(
-                                f"Redis dependency: {dep_dir} ({rel_path})",
-                                f"{redis_tree}/{rel_path}",
+                                f"Valkey dependency: {dep_dir} ({rel_path})",
+                                f"{valkey_tree}/{rel_path}",
                                 snippet,
                             )
                         )
             if not seen_dep_snippets:
                 raise SystemExit(
-                    f"No license or copyright notice found for Redis deps/{dep_dir}"
+                    f"No license or copyright notice found for Valkey deps/{dep_dir}"
                 )
 
     # Embedded third-party modules compiled into deps/lua/src/liblua.a.
@@ -567,19 +622,19 @@ with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_t
     ]
     for component, rel_path, include_tail in lua_embedded_files:
         notice_text = extract_comment_notice(
-            read_redis_text(rel_path), include_tail=include_tail
+            read_valkey_text(rel_path), include_tail=include_tail
         )
         if not notice_text:
-            raise SystemExit(f"Failed to extract notice from Redis {rel_path}")
+            raise SystemExit(f"Failed to extract notice from Valkey {rel_path}")
         common_sections.append(
             format_notice(
-                f"Redis dependency: {component} ({rel_path})",
-                f"{redis_tree}/{rel_path}",
+                f"Valkey dependency: {component} ({rel_path})",
+                f"{valkey_tree}/{rel_path}",
                 notice_text,
             )
         )
 
-    # Third-party and permissive-licensed files compiled directly from Redis src/.
+    # Third-party and permissive-licensed files compiled directly from Valkey src/.
     src_captured: set[str] = set()
     for rel_path in sorted(members_by_rel):
         if not rel_path.startswith("src/") or rel_path.startswith(
@@ -588,17 +643,15 @@ with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_t
             continue
         if not rel_path.endswith((".c", ".h")):
             continue
-        raw_text = read_redis_text(rel_path)
-        if "Redis Source Available License" in "\n".join(raw_text.splitlines()[:120]):
-            continue
+        raw_text = read_valkey_text(rel_path)
         notice_text = extract_comment_notice(raw_text)
         if not notice_text:
             continue
         src_captured.add(rel_path)
         common_sections.append(
             format_notice(
-                f"Redis source component: {rel_path}",
-                f"{redis_tree}/{rel_path}",
+                f"Valkey source component: {rel_path}",
+                f"{valkey_tree}/{rel_path}",
                 notice_text,
             )
         )
@@ -612,9 +665,9 @@ with tarfile.open(os.path.join(tmp_dir, "redis.tar.gz"), mode="r:gz") as redis_t
     }
     missing_src = required_src - src_captured
     if missing_src:
-        raise SystemExit(f"Missing expected Redis src/ notices: {sorted(missing_src)}")
-    if "src/fast_float_strtod.c" not in src_captured and "fast_float" not in redis_dep_dirs:
-        raise SystemExit("Missing fast_float notice in Redis src/ or deps/")
+        raise SystemExit(f"Missing expected Valkey src/ notices: {sorted(missing_src)}")
+    if "src/fast_float_strtod.c" not in src_captured and "fast_float" not in valkey_dep_dirs:
+        raise SystemExit("Missing fast_float notice in Valkey src/ or deps/")
 
 # 2. Extract FalkorDB source archive, top-level licenses, and Cargo tree.
 falkordb_extract_parent = os.path.join(tmp_dir, "falkordb-src")
@@ -637,7 +690,7 @@ for src_name, dst_name in [
 
 # Both modules statically link LLVM OpenMP. The macOS module additionally
 # statically links LLVM libc++/libc++abi and Homebrew OpenSSL. Versions below
-# were recorded by the FalkorDB v6.2.0 build jobs.
+# are recorded in the reviewed toolchain mapping for the FalkorDB asset.
 if "linux-x64" in platforms:
     linux_llvm_tag = f"llvmorg-{linux_llvm_version}"
     linux_openmp_path = "openmp/LICENSE.TXT"
@@ -712,6 +765,7 @@ for dep_name in ("graphblas", "lagraph", "redisearch"):
     queue.append((dep_name, repo, rev))
 
 redisearch_rust_workspace: str | None = None
+redisearch_rust_source_root: str | None = None
 visited: set[tuple[str, str]] = set()
 while queue:
     label, repo, rev = queue.popleft()
@@ -726,8 +780,15 @@ while queue:
             os.makedirs(rs_extract_parent, exist_ok=True)
             rs_root = safe_extract_tar_regular_files(dep_tf, rs_extract_parent)
             candidate_ws = os.path.join(rs_root, "src", "redisearch_rs")
-            if os.path.isfile(os.path.join(candidate_ws, "Cargo.lock")):
+            if os.path.isfile(os.path.join(candidate_ws, "Cargo.toml")):
+                try:
+                    find_cargo_lock_path(candidate_ws, rs_root)
+                except SystemExit as exc:
+                    raise SystemExit(
+                        f"RediSearch Rust workspace has no Cargo.lock: {candidate_ws}"
+                    ) from exc
                 redisearch_rust_workspace = candidate_ws
+                redisearch_rust_source_root = rs_root
 
         members = [m for m in dep_tf.getmembers() if m.isfile()]
         if not members:
@@ -755,6 +816,7 @@ while queue:
             if (
                 len(parts) >= 2
                 and parts[0] == "deps"
+                and len(parts) == 3
                 and is_license_file(rel_path)
                 and not any(part.lower() in excluded_notice_dirs for part in parts[2:-1])
             ):
@@ -834,6 +896,11 @@ while queue:
             for rel_path in sorted(rel_members):
                 if not rel_path.startswith(f"deps/{vdir}/"):
                     continue
+                if any(
+                    part.lower() in excluded_notice_dirs
+                    for part in PurePosixPath(rel_path).parts[2:-1]
+                ):
+                    continue
                 fname = PurePosixPath(rel_path).name
                 if fname.lower().startswith("readme"):
                     readme_txt = read_dep_text(rel_path)
@@ -895,11 +962,16 @@ for platform in platforms:
     if redisearch_rust_workspace is not None:
         merged.update(
             resolve_cargo_runtime_crates(
-                redisearch_rust_workspace, "redisearch_rs", triple
+                redisearch_rust_workspace,
+                "redisearch_rs",
+                triple,
+                source_root=redisearch_rust_source_root,
             )
         )
     merged.update(
-        resolve_cargo_runtime_crates(falkordb_src_root, "falkordb-rs", triple)
+        resolve_cargo_runtime_crates(
+            falkordb_src_root, "falkordb-rs", triple, source_root=falkordb_src_root
+        )
     )
     per_platform_crates[platform] = merged
     for crate in merged:
@@ -974,6 +1046,7 @@ def fetch_github_repo_member_license(
                 key=lambda path: (path != "Cargo.toml", path.count("/"), path),
             )
             matching_packages: dict[str, dict[str, str | None]] = {}
+            manifest_errors: list[str] = []
             for manifest_rel_path in candidate_paths:
                 manifest_path = os.path.join(source_root, *PurePosixPath(manifest_rel_path).parts)
                 try:
@@ -992,10 +1065,10 @@ def fetch_github_repo_member_license(
                     )
                 except subprocess.CalledProcessError as exc:
                     error = exc.stderr.decode("utf-8", "replace") if exc.stderr else str(exc)
-                    raise SystemExit(
-                        f"Unable to inspect Cargo manifest {manifest_rel_path} "
-                        f"for {repo}@{ref}: {error.strip()}"
-                    ) from exc
+                    manifest_errors.append(
+                        f"{manifest_rel_path}: {error.strip() or str(exc)}"
+                    )
+                    continue
                 metadata = json.loads(metadata_output.decode("utf-8"))
                 for package in metadata.get("packages", []):
                     if package.get("name") != package_name or package.get("version") != package_version:
@@ -1011,9 +1084,14 @@ def fetch_github_repo_member_license(
                     break
 
             if not matching_packages:
+                diagnostics = (
+                    f"; manifest errors: {'; '.join(manifest_errors)}"
+                    if manifest_errors
+                    else ""
+                )
                 raise SystemExit(
                     f"Git crate {package_name} {package_version} not found in "
-                    f"Cargo manifests at {repo}@{ref}"
+                    f"Cargo manifests at {repo}@{ref}{diagnostics}"
                 )
             if len(matching_packages) > 1:
                 raise SystemExit(
@@ -1296,7 +1374,7 @@ for platform in platforms:
         notices_out.write(
             "Third-party component notices for the binaries in this package\n\n"
             "This file reproduces the upstream license and copyright notices for the\n"
-            f"third-party components included in Redis {redis_version} and FalkorDB\n"
+            f"third-party components included in Valkey {valkey_version} and FalkorDB\n"
             f"{falkordb_version} (target {triple}). Source references are given with\n"
             "each notice.\n"
         )
@@ -1315,17 +1393,14 @@ for platform in platforms:
 PY
 
 # Sanity-check that the fetched and generated texts match what LICENSE describes.
-grep -q "Redis Source Available License" "$TMP_DIR/LICENSE-REDIS.txt"
-grep -q "Server Side Public License" "$TMP_DIR/LICENSE-REDIS.txt"
-grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" "$TMP_DIR/LICENSE-REDIS.txt"
-grep -q "BSD-3-Clause License" "$TMP_DIR/REDISCONTRIBUTIONS.txt"
+grep -q "BSD 3-Clause License" "$TMP_DIR/LICENSE-VALKEY"
 grep -q "Server Side Public License" "$TMP_DIR/LICENSE-SSPL"
 grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" "$TMP_DIR/LICENSE-AGPL"
 
 for platform in "${PLATFORMS[@]}"; do
   notices_file="$TMP_DIR/THIRD-PARTY-NOTICES.${platform}.txt"
   grep -q "Lua CJSON" "$notices_file"
-  grep -q "Redis dependency: lua (deps/lua/COPYRIGHT)" "$notices_file"
+  grep -q "Valkey dependency: lua (deps/lua/COPYRIGHT)" "$notices_file"
   grep -q "Lua BitOp" "$notices_file"
   grep -q "Marc Alexander Lehmann" "$notices_file"
   grep -q "libuv" "$notices_file"
@@ -1338,7 +1413,6 @@ for platform in "${PLATFORMS[@]}"; do
   grep -q "COPYRIGHT-library.html" "$notices_file"
   grep -q "Copyright notices for The Rust Standard Library" "$notices_file"
   grep -q "Out-of-tree dependencies" "$notices_file"
-  grep -q "Copyright Redis Ltd. 2016 - present" "$notices_file"
   grep -q "aho-corasick-1.1.4</h3>" "$notices_file"
   grep -q "FalkorDB Rust crate: lazy_static " "$notices_file"
   grep -q "FalkorDB Rust crate: roaring " "$notices_file"
@@ -1355,15 +1429,13 @@ This package redistributes third-party software in binary form. The MIT
 license for the separate falkordblite wrapper does not cover these binaries.
 Each binary and its embedded dependencies are governed by their own licenses.
 
-bin/redis-server
-  Component: Redis ${REDIS_VERSION}
-  Copyright: Redis Ltd. and contributors
-  License:   RSALv2, SSPLv1 or AGPLv3, at the licensee's choice
-             (full text: LICENSE-REDIS.txt; BSD-3-Clause portions:
-             REDISCONTRIBUTIONS.txt)
-  Source:    ${REDIS_TREE}
-  Archive:   ${REDIS_ARCHIVE}
-  Built from the source above with: make redis-server
+bin/valkey-server
+  Component: Valkey ${VALKEY_VERSION}
+  Copyright: Valkey contributors and Redis Ltd.
+  License:   BSD-3-Clause (full text: LICENSE-VALKEY)
+  Source:    ${VALKEY_TREE}
+  Archive:   ${VALKEY_ARCHIVE}
+  Built from the source above with: make valkey-server
   Embedded and static dependency notices: THIRD-PARTY-NOTICES.txt
 
 bin/falkordb.so
@@ -1411,8 +1483,7 @@ packages_dir = Path(os.environ["PACKAGES_DIR"])
 tmp_dir = Path(os.environ["TMP_DIR"])
 platforms = [p for p in os.environ["PLATFORMS_CSV"].split(",") if p]
 shared_files = [
-    "LICENSE-REDIS.txt",
-    "REDISCONTRIBUTIONS.txt",
+    "LICENSE-VALKEY",
     "LICENSE-FALKORDB",
     "LICENSE-SSPL",
     "LICENSE-AGPL",
@@ -1420,9 +1491,10 @@ shared_files = [
     "LICENSE-FALKORDB-AGPL",
     "NOTICE",
 ]
+obsolete_files = ["LICENSE-REDIS.txt", "REDISCONTRIBUTIONS.txt"]
 
 transactions: list[tuple[Path, Path, Path]] = []
-prepared: list[tuple[Path, Path, Path]] = []
+prepared: list[tuple[Path, Path | None, Path]] = []
 installed: list[tuple[Path, Path]] = []
 rollback_failed = False
 
@@ -1438,16 +1510,21 @@ try:
         stage_dir.mkdir()
         backup_dir.mkdir()
 
-        files = [(name, name) for name in shared_files]
+        files: list[tuple[str | None, str]] = [(name, name) for name in shared_files]
+        files.extend((None, name) for name in obsolete_files)
         files.append(
             (f"THIRD-PARTY-NOTICES.{platform}.txt", "THIRD-PARTY-NOTICES.txt")
         )
         for source_name, destination_name in files:
-            source = tmp_dir / source_name
             staged = stage_dir / destination_name
-            shutil.copy2(source, staged)
+            if source_name is not None:
+                shutil.copy2(tmp_dir / source_name, staged)
             prepared.append(
-                (destination / destination_name, staged, backup_dir / destination_name)
+                (
+                    destination / destination_name,
+                    staged if source_name is not None else None,
+                    backup_dir / destination_name,
+                )
             )
 
     for destination, _, backup in prepared:
@@ -1456,9 +1533,14 @@ try:
 
     for destination, staged, backup in prepared:
         installed.append((destination, backup))
-        os.replace(staged, destination)
+        if staged is None:
+            if os.path.lexists(destination):
+                destination.unlink()
+        else:
+            os.replace(staged, destination)
 except BaseException as exc:
     rollback_errors: list[str] = []
+    rollback_failed = True
     for destination, backup in reversed(installed):
         try:
             if os.path.lexists(backup):
@@ -1468,13 +1550,14 @@ except BaseException as exc:
         except OSError as rollback_error:
             rollback_errors.append(f"{destination}: {rollback_error}")
     if rollback_errors:
-        rollback_failed = True
         retained = ", ".join(str(transaction[0]) for transaction in transactions)
         print(
             "License installation failed and rollback was incomplete; "
             f"preserved recovery files in {retained}: {'; '.join(rollback_errors)}",
             file=sys.stderr,
         )
+    else:
+        rollback_failed = False
     raise
 finally:
     if not rollback_failed:

@@ -18,36 +18,34 @@ on:
       macos_llvm_version:
         description: 'LLVM version used by the macOS FalkorDB asset'
         required: true
-        default: '23.1.5'
+        default: '23.1.7'
       macos_openssl_version:
         description: 'OpenSSL version used by the macOS FalkorDB asset'
         required: true
-        default: '3.5.9'
+        default: '3.5.10'
       linux_llvm_version:
         description: 'LLVM version used by the Linux FalkorDB asset'
         required: true
-        default: '23.1.6'
+        default: '19.1.7'
 
 jobs:
   validate-inputs:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
-      REDIS_VERSION: ${{ inputs.redis_version }}
+      VALKEY_VERSION: ${{ inputs.valkey_version }}
       FALKORDB_VERSION: ${{ inputs.falkordb_version }}
       MACOS_LLVM_VERSION: ${{ inputs.macos_llvm_version }}
       MACOS_OPENSSL_VERSION: ${{ inputs.macos_openssl_version }}
       LINUX_LLVM_VERSION: ${{ inputs.linux_llvm_version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate version and toolchain inputs
         run: |
           set -euo pipefail
-          if [[ ! "${REDIS_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid redis_version: ${REDIS_VERSION}" >&2
-            exit 1
-          fi
-          IFS=. read -r redis_major _ _ <<<"${REDIS_VERSION}"
-          if (( redis_major < 8 )); then
-            echo "redis_version must be >= 8.0.0 (got ${REDIS_VERSION})" >&2
+          if [[ ! "${VALKEY_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid valkey_version: ${VALKEY_VERSION}" >&2
             exit 1
           fi
           if [[ ! "${FALKORDB_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -59,31 +57,32 @@ jobs:
             echo "falkordb_version must be >= v6.2.0 (got ${FALKORDB_VERSION})" >&2
             exit 1
           fi
-          # Reviewed against the exact upstream v6.2.0 asset build records.
-          # New asset releases require an explicit mapping update before publishing.
-          case "${FALKORDB_VERSION}" in
-            v6.2.0)
-              expected_macos_llvm_version=23.1.5
-              expected_macos_openssl_version=3.5.9
-              expected_linux_llvm_version=23.1.6
-              ;;
-            *)
-              echo "No reviewed toolchain mapping for ${FALKORDB_VERSION}" >&2
-              exit 1
-              ;;
-          esac
-          [[ "${MACOS_LLVM_VERSION}" == "${expected_macos_llvm_version}" ]] || {
-            echo "macos_llvm_version must be ${expected_macos_llvm_version} for ${FALKORDB_VERSION}" >&2
-            exit 1
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open("packages/toolchain-versions.json", encoding="utf-8") as f:
+              mapping = json.load(f)
+          version = os.environ["FALKORDB_VERSION"]
+          expected = mapping.get(version)
+          if expected is None:
+              raise SystemExit(f"No reviewed toolchain mapping for {version}")
+          actual = {
+              "darwin-arm64": {
+                  "llvm": os.environ["MACOS_LLVM_VERSION"],
+                  "openssl": os.environ["MACOS_OPENSSL_VERSION"],
+              },
+              "linux-x64": {"llvm": os.environ["LINUX_LLVM_VERSION"]},
           }
-          [[ "${MACOS_OPENSSL_VERSION}" == "${expected_macos_openssl_version}" ]] || {
-            echo "macos_openssl_version must be ${expected_macos_openssl_version} for ${FALKORDB_VERSION}" >&2
-            exit 1
-          }
-          [[ "${LINUX_LLVM_VERSION}" == "${expected_linux_llvm_version}" ]] || {
-            echo "linux_llvm_version must be ${expected_linux_llvm_version} for ${FALKORDB_VERSION}" >&2
-            exit 1
-          }
+          for platform, components in actual.items():
+              for component, version in components.items():
+                  required = expected.get(platform, {}).get(component)
+                  if version != required:
+                      raise SystemExit(
+                          f"{component} version for {platform} must be {required} "
+                          f"for {os.environ['FALKORDB_VERSION']} (got {version})"
+                      )
+          PY
 
   build-and-publish:
     needs: validate-inputs
@@ -131,37 +130,34 @@ jobs:
             echo "falkordb_version must be >= v6.2.0 (got ${FALKORDB_VERSION})" >&2
             exit 1
           fi
-          # Reviewed against the exact upstream v6.2.0 asset build records.
-          # New asset releases require an explicit mapping update before publishing.
-          case "${FALKORDB_VERSION}:${PLATFORM}:${FALKORDB_ASSET}" in
-            v6.2.0:darwin-arm64:falkordb-macos-arm64v8.so)
-              expected_llvm_version=23.1.5
-              expected_openssl_version=3.5.9
-              ;;
-            v6.2.0:linux-x64:falkordb-x64.so)
-              expected_llvm_version=23.1.6
-              expected_openssl_version=
-              ;;
-            *)
-              echo "No reviewed toolchain mapping for ${FALKORDB_VERSION}/${FALKORDB_ASSET}" >&2
-              exit 1
-              ;;
-          esac
-          if [[ "${PLATFORM}" == "darwin-arm64" ]]; then
-            [[ "${MACOS_LLVM_VERSION}" == "${expected_llvm_version}" ]] || {
-              echo "macos_llvm_version must be ${expected_llvm_version} for ${FALKORDB_VERSION}/${FALKORDB_ASSET}" >&2
-              exit 1
-            }
-            [[ "${MACOS_OPENSSL_VERSION}" == "${expected_openssl_version}" ]] || {
-              echo "macos_openssl_version must be ${expected_openssl_version} for ${FALKORDB_VERSION}/${FALKORDB_ASSET}" >&2
-              exit 1
-            }
-          else
-            [[ "${LINUX_LLVM_VERSION}" == "${expected_llvm_version}" ]] || {
-              echo "linux_llvm_version must be ${expected_llvm_version} for ${FALKORDB_VERSION}/${FALKORDB_ASSET}" >&2
-              exit 1
-            }
-          fi
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open("packages/toolchain-versions.json", encoding="utf-8") as f:
+              mapping = json.load(f)
+          platform = os.environ["PLATFORM"]
+          expected = mapping.get(os.environ["FALKORDB_VERSION"], {}).get(platform)
+          if expected is None:
+              raise SystemExit(
+                  f"No reviewed toolchain mapping for "
+                  f"{os.environ['FALKORDB_VERSION']}/{platform}"
+              )
+          actual = {
+              "llvm": os.environ[
+                  "MACOS_LLVM_VERSION" if platform == "darwin-arm64" else "LINUX_LLVM_VERSION"
+              ]
+          }
+          if platform == "darwin-arm64":
+              actual["openssl"] = os.environ["MACOS_OPENSSL_VERSION"]
+          for component, version in actual.items():
+              required = expected.get(component)
+              if version != required:
+                  raise SystemExit(
+                      f"{component} version for {platform} must be {required} "
+                      f"for {os.environ['FALKORDB_VERSION']} (got {version})"
+                  )
+          PY
 
       - name: Build Valkey from source
         run: |
@@ -345,12 +341,10 @@ jobs:
           grep -q "Valkey ${VALKEY_VERSION}" NOTICE
           grep -q "FalkorDB ${FALKORDB_VERSION}" NOTICE
           for marker in \
-            "REDISCONTRIBUTIONS.txt" \
             "Lua CJSON" \
-            "Redis dependency: lua (deps/lua/COPYRIGHT)" \
+            "Valkey dependency: lua (deps/lua/COPYRIGHT)" \
             "Lua BitOp" \
             "Marc Alexander Lehmann" \
-            "libuv" \
             "s2geometry" \
             "ScalableVectorSearch" \
             "FalkorDB Rust crate: rquickjs " \
