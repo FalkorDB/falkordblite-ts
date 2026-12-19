@@ -11,6 +11,10 @@ on:
         description: 'FalkorDB release tag'
         required: true
         default: 'v6.4.0'
+      package_revision:
+        description: 'Package revision (0 for first publish; increment to republish the same versions)'
+        required: true
+        default: '0'
 
 jobs:
   build-and-publish:
@@ -173,16 +177,54 @@ jobs:
         run: npm install -g npm@latest
 
       - name: Set package version
+        id: package-version
+        env:
+          VALKEY_VERSION: ${{ inputs.valkey_version }}
+          FALKORDB_VERSION: ${{ inputs.falkordb_version }}
+          PACKAGE_REVISION: ${{ inputs.package_revision }}
         run: |
           cd "packages/${{ matrix.platform }}"
-          # Derive version from Valkey and FalkorDB versions
-          # Valkey 9.2.2 + FalkorDB v6.4.0 -> 9.2.2-falkordb.6.4.0
-          FALKORDB_VERSION="${{ inputs.falkordb_version }}"
+          if [[ ! "$PACKAGE_REVISION" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Package revision must be a non-negative integer"
+            exit 1
+          fi
           FALKORDB_VERSION_CLEAN="${FALKORDB_VERSION#v}"
-          PACKAGE_VERSION="${{ inputs.valkey_version }}-falkordb.${FALKORDB_VERSION_CLEAN}"
+          PACKAGE_VERSION="${VALKEY_VERSION}-falkordb.${FALKORDB_VERSION_CLEAN}"
+          if [[ "$PACKAGE_REVISION" != "0" ]]; then
+            PACKAGE_VERSION="${PACKAGE_VERSION}-build.${PACKAGE_REVISION}"
+          fi
           npm version "${PACKAGE_VERSION}" --no-git-tag-version
+          echo "package_version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Publish
         run: |
           cd "packages/${{ matrix.platform }}"
           npm publish --access public --tag next --provenance
+
+      - name: Verify published package is downloadable
+        env:
+          PACKAGE_NAME: "@falkordblite/${{ matrix.platform }}"
+          PACKAGE_VERSION: ${{ steps.package-version.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          PACKAGE_SLUG="${PACKAGE_NAME##*/}"
+          TARBALL_URL="https://registry.npmjs.org/${PACKAGE_NAME}/-/${PACKAGE_SLUG}-${PACKAGE_VERSION}.tgz"
+          TARBALL="$RUNNER_TEMP/platform-package.tgz"
+
+          for attempt in $(seq 1 30); do
+            if curl --fail --location --silent \
+              "${TARBALL_URL}?attempt=${attempt}" --output "$TARBALL"; then
+              break
+            fi
+            if [[ "$attempt" -eq 30 ]]; then
+              echo "::error::Published tarball is still unavailable: ${TARBALL_URL}"
+              exit 1
+            fi
+            sleep 10
+          done
+
+          EXPECTED_SHA="$(npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" dist.shasum)"
+          ACTUAL_SHA="$(shasum -a 1 "$TARBALL" | awk '{print $1}')"
+          [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]]
+          tar -tzf "$TARBALL" | grep -Fxq 'package/bin/valkey-server'
+          tar -tzf "$TARBALL" | grep -Fxq 'package/bin/falkordb.so'

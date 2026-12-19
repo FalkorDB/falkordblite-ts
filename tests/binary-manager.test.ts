@@ -272,6 +272,11 @@ describe('BinaryManager', () => {
       expect(upgraded.getFalkorDBModulePath()).toBe(await realpath(packagedModule));
       expect(matching.getFalkorDBModulePath()).toBe(cachedMatchingModule);
 
+      await writeFile(packageJson, JSON.stringify({
+        version: '9.2.2-falkordb.6.4.0-build.1',
+      }));
+      expect(upgraded.getFalkorDBModulePath()).toBe(await realpath(packagedModule));
+
       const bundledValkey = join(packageDir, 'bin', 'valkey-server');
       await writeFile(bundledValkey, '');
       const systemValkey = jest.spyOn(IsolatedBinaryManager, 'findInSystemPath');
