@@ -75,6 +75,7 @@ function packagedValkeyServer(): string | undefined {
 }
 
 function legacyRedisServer(): string | undefined {
+  const candidates: string[] = [];
   try {
     const key = BinaryManager.detectPlatform();
     const bin = join(
@@ -82,11 +83,17 @@ function legacyRedisServer(): string | undefined {
       'bin',
       'redis-server',
     );
-    if (existsSync(bin)) return bin;
+    if (existsSync(bin)) candidates.push(bin);
   } catch {
     // Platform package is optional.
   }
-  return BinaryManager.findInSystemPath('redis-server');
+
+  const systemRedis = BinaryManager.findInSystemPath('redis-server');
+  if (systemRedis) candidates.push(systemRedis);
+
+  return candidates.find(
+    (candidate) => BinaryManager.getServerVersion(candidate)?.join('.') === '8.10.3',
+  );
 }
 
 const packagedValkey = packagedValkeyServer();

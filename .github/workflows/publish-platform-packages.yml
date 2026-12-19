@@ -94,6 +94,57 @@ jobs:
           import sys
           import time
 
+          def read_line(client):
+              data = bytearray()
+              while not data.endswith(b"\r\n"):
+                  chunk = client.recv(1)
+                  if not chunk:
+                      raise ConnectionError("Valkey closed the socket during its reply")
+                  data.extend(chunk)
+              return bytes(data[:-2])
+
+          def read_exactly(client, length):
+              data = bytearray()
+              while len(data) < length:
+                  chunk = client.recv(length - len(data))
+                  if not chunk:
+                      raise ConnectionError("Valkey closed the socket during its reply")
+                  data.extend(chunk)
+              return bytes(data)
+
+          def read_reply(client):
+              prefix = client.recv(1)
+              if not prefix:
+                  raise ConnectionError("Valkey closed the socket before its reply")
+              if prefix in (b"+", b"-"):
+                  value = read_line(client).decode()
+                  if prefix == b"-":
+                      raise RuntimeError(f"Valkey command failed: {value}")
+                  return value
+              if prefix == b":":
+                  return int(read_line(client))
+              if prefix == b"$":
+                  length = int(read_line(client))
+                  if length < 0:
+                      return None
+                  value = read_exactly(client, length)
+                  if read_exactly(client, 2) != b"\r\n":
+                      raise ValueError("Invalid bulk-string terminator")
+                  return value
+              if prefix == b"*":
+                  length = int(read_line(client))
+                  if length < 0:
+                      return None
+                  return [read_reply(client) for _ in range(length)]
+              raise ValueError(f"Unsupported RESP reply prefix: {prefix!r}")
+
+          def contains_integer(value, expected):
+              if isinstance(value, int):
+                  return value == expected
+              if isinstance(value, list):
+                  return any(contains_integer(item, expected) for item in value)
+              return False
+
           path = sys.argv[1]
           deadline = time.monotonic() + 30
           while True:
@@ -112,9 +163,9 @@ jobs:
           for arg in args:
               command += f"${len(arg.encode())}\r\n{arg}\r\n"
           client.sendall(command.encode())
-          response = client.recv(65536)
-          if response.startswith(b"-") or b":2\r\n" not in response:
-              raise SystemExit(f"FalkorDB smoke query failed: {response!r}")
+          response = read_reply(client)
+          if not contains_integer(response, 2):
+              raise SystemExit(f"FalkorDB smoke query returned no result 2: {response!r}")
           client.close()
           PY
 
