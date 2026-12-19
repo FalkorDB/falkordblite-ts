@@ -52,27 +52,55 @@ describe('ephemeral mode', () => {
       await db.close();
     }
   });
+
+  it('honors the deprecated redisServerPath option', async () => {
+    await expect(
+      FalkorDB.open({ redisServerPath: '/nonexistent/valkey-server' }),
+    ).rejects.toThrow('valkey-server not found at: /nonexistent/valkey-server');
+  });
 });
 
 // ---------------------------------------------------------------------------
-// Platform package Redis
+// Platform package Valkey
 // ---------------------------------------------------------------------------
 
-function packagedRedisServer(): string | undefined {
+function packagedValkeyServer(): string | undefined {
   try {
     const key = BinaryManager.detectPlatform();
-    const bin = join(dirname(require.resolve(`@falkordblite/${key}/package.json`)), 'bin', 'redis-server');
+    const bin = join(dirname(require.resolve(`@falkordblite/${key}/package.json`)), 'bin', 'valkey-server');
     return existsSync(bin) ? bin : undefined;
   } catch {
     return undefined;
   }
 }
 
-const packagedRedis = packagedRedisServer();
+function legacyRedisServer(): string | undefined {
+  const candidates: string[] = [];
+  try {
+    const key = BinaryManager.detectPlatform();
+    const bin = join(
+      dirname(require.resolve(`@falkordblite/${key}/package.json`)),
+      'bin',
+      'redis-server',
+    );
+    if (existsSync(bin)) candidates.push(bin);
+  } catch {
+    // Platform package is optional.
+  }
 
-(packagedRedis ? describe : describe.skip)('platform package Redis', () => {
-  it('starts the bundled redis-server with the default module and runs a query', async () => {
-    const db = await openTracked({ redisServerPath: packagedRedis });
+  const systemRedis = BinaryManager.findInSystemPath('redis-server');
+  if (systemRedis) candidates.push(systemRedis);
+
+  return candidates.find(
+    (candidate) => BinaryManager.getServerVersion(candidate)?.join('.') === '8.10.3',
+  );
+}
+
+const packagedValkey = packagedValkeyServer();
+
+(packagedValkey ? describe : describe.skip)('platform package Valkey', () => {
+  it('starts the bundled valkey-server with the default module and runs a query', async () => {
+    const db = await openTracked({ valkeyServerPath: packagedValkey });
     try {
       const result = await db.selectGraph('bundled').query<{ n: number }>(
         'CREATE (:Node {v: 1}) WITH 1 AS x MATCH (n:Node) RETURN count(n) AS n',
@@ -253,6 +281,34 @@ describe('persistence', () => {
 
     await db2.close();
   });
+
+  const legacyRedisPath = legacyRedisServer();
+  (legacyRedisPath ? it : it.skip)(
+    'reopens Redis 8.10 snapshots with the legacy Redis path',
+    async () => {
+      const dbPath = await makeTempDir('fdb-redis-');
+      const db1 = await openTracked({
+        path: dbPath,
+        redisServerPath: legacyRedisPath,
+      });
+      await db1.selectGraph('legacy').query('CREATE (:Item {id: 42})');
+      await db1.close();
+
+      await expect(FalkorDB.open({ path: dbPath })).rejects.toThrow(
+        /RDB format version 15/,
+      );
+
+      const db2 = await openTracked({
+        path: dbPath,
+        redisServerPath: legacyRedisPath,
+      });
+      const result = await db2.selectGraph('legacy').query(
+        'MATCH (i:Item) RETURN i.id',
+      );
+      expect(result.data).toEqual([{ 'i.id': 42 }]);
+      await db2.close();
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
