@@ -66,6 +66,10 @@ jobs:
             -o "${FALKORDB_SO}" \
             "https://github.com/FalkorDB/FalkorDB/releases/download/${{ inputs.falkordb_version }}/${FALKORDB_ASSET}"
 
+          if [[ "${{ matrix.platform }}" == "linux-x64" ]]; then
+            # Remove non-runtime ELF symbols to keep the npm tarball within size limits.
+            strip --strip-unneeded "${FALKORDB_SO}"
+          fi
           chmod +x "${FALKORDB_SO}"
 
       - name: Verify Valkey and FalkorDB module
@@ -211,12 +215,12 @@ jobs:
           TARBALL_URL="https://registry.npmjs.org/${PACKAGE_NAME}/-/${PACKAGE_SLUG}-${PACKAGE_VERSION}.tgz"
           TARBALL="$RUNNER_TEMP/platform-package.tgz"
 
-          for attempt in $(seq 1 30); do
-            if curl --fail --location --silent \
+          for attempt in $(seq 1 90); do
+            if curl --fail --location --silent --header 'Cache-Control: no-cache' \
               "${TARBALL_URL}?attempt=${attempt}" --output "$TARBALL"; then
               break
             fi
-            if [[ "$attempt" -eq 30 ]]; then
+            if [[ "$attempt" -eq 90 ]]; then
               echo "::error::Published tarball is still unavailable: ${TARBALL_URL}"
               exit 1
             fi
