@@ -279,7 +279,7 @@ describe('persistence', () => {
   (legacyRedisPath ? it : it.skip)(
     'reopens Redis 8.10 snapshots with the legacy Redis path',
     async () => {
-      const dbPath = await makeTempDir('falkordblite-redis-persist-');
+      const dbPath = await makeTempDir('fdb-redis-');
       const db1 = await openTracked({
         path: dbPath,
         redisServerPath: legacyRedisPath,
