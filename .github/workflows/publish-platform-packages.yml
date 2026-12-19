@@ -3,14 +3,18 @@ name: Publish Platform Packages
 on:
   workflow_dispatch:
     inputs:
-      redis_version:
-        description: 'Redis version to build'
+      valkey_version:
+        description: 'Valkey version to build'
         required: true
-        default: '8.6.2'
+        default: '9.2.2'
       falkordb_version:
         description: 'FalkorDB release tag'
         required: true
-        default: 'v4.18.3'
+        default: 'v6.4.0'
+      package_revision:
+        description: 'Package revision (0 for first publish; increment to republish the same versions)'
+        required: true
+        default: '0'
 
 jobs:
   build-and-publish:
@@ -29,26 +33,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Build Redis from source
+      - name: Build Valkey from source
         run: |
           set -euo pipefail
-          REDIS_TARBALL="redis-${{ inputs.redis_version }}.tar.gz"
+          VALKEY_TARBALL="valkey-${{ inputs.valkey_version }}.tar.gz"
 
           curl --fail --location --silent --show-error \
-            -o "${REDIS_TARBALL}" \
-            "https://github.com/redis/redis/archive/refs/tags/${{ inputs.redis_version }}.tar.gz"
+            -o "${VALKEY_TARBALL}" \
+            "https://github.com/valkey-io/valkey/archive/refs/tags/${{ inputs.valkey_version }}.tar.gz"
 
-          tar xzf "${REDIS_TARBALL}"
-          cd "redis-${{ inputs.redis_version }}"
-          make redis-server -j$(command -v nproc >/dev/null 2>&1 && nproc || sysctl -n hw.ncpu)
+          tar xzf "${VALKEY_TARBALL}"
+          cd "valkey-${{ inputs.valkey_version }}"
+          make valkey-server -j"$(getconf _NPROCESSORS_ONLN)"
           mkdir -p "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin"
-          cp src/redis-server "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/"
-          chmod +x "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/redis-server"
+          cp src/valkey-server "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/"
+          chmod +x "$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/valkey-server"
 
       - name: Download FalkorDB module
         run: |
@@ -62,25 +66,177 @@ jobs:
             -o "${FALKORDB_SO}" \
             "https://github.com/FalkorDB/FalkorDB/releases/download/${{ inputs.falkordb_version }}/${FALKORDB_ASSET}"
 
+          if [[ "${{ matrix.platform }}" == "linux-x64" ]]; then
+            # Remove non-runtime ELF symbols to keep the npm tarball within size limits.
+            strip --strip-unneeded "${FALKORDB_SO}"
+          fi
           chmod +x "${FALKORDB_SO}"
 
-      - name: Verify redis-server
-        run: ./packages/${{ matrix.platform }}/bin/redis-server --version
+      - name: Verify Valkey and FalkorDB module
+        env:
+          EXPECTED_VALKEY_VERSION: ${{ inputs.valkey_version }}
+        run: |
+          set -euo pipefail
+          VALKEY_BIN="$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/valkey-server"
+          FALKORDB_SO="$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/falkordb.so"
+          version="$("$VALKEY_BIN" --version)"
+          echo "$version"
+          [[ "$version" == "Valkey server v=${EXPECTED_VALKEY_VERSION} "* ]]
+          test -x "$FALKORDB_SO"
+          TMP_DIR="$(mktemp -d)"
+          SERVER_PID=''
+          cleanup() {
+            if [[ -n "$SERVER_PID" ]]; then
+              kill "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+            rm -rf "$TMP_DIR"
+          }
+          trap cleanup EXIT
+          "$VALKEY_BIN" --port 0 --unixsocket "$TMP_DIR/valkey.sock" \
+            --dir "$TMP_DIR" --save '' --loadmodule "$FALKORDB_SO" \
+            >"$TMP_DIR/server.log" 2>&1 &
+          SERVER_PID=$!
+          python3 - "$TMP_DIR/valkey.sock" <<'PY'
+          import socket
+          import sys
+          import time
+
+          def read_line(client):
+              data = bytearray()
+              while not data.endswith(b"\r\n"):
+                  chunk = client.recv(1)
+                  if not chunk:
+                      raise ConnectionError("Valkey closed the socket during its reply")
+                  data.extend(chunk)
+              return bytes(data[:-2])
+
+          def read_exactly(client, length):
+              data = bytearray()
+              while len(data) < length:
+                  chunk = client.recv(length - len(data))
+                  if not chunk:
+                      raise ConnectionError("Valkey closed the socket during its reply")
+                  data.extend(chunk)
+              return bytes(data)
+
+          def read_reply(client):
+              prefix = client.recv(1)
+              if not prefix:
+                  raise ConnectionError("Valkey closed the socket before its reply")
+              if prefix in (b"+", b"-"):
+                  value = read_line(client).decode()
+                  if prefix == b"-":
+                      raise RuntimeError(f"Valkey command failed: {value}")
+                  return value
+              if prefix == b":":
+                  return int(read_line(client))
+              if prefix == b"$":
+                  length = int(read_line(client))
+                  if length < 0:
+                      return None
+                  value = read_exactly(client, length)
+                  if read_exactly(client, 2) != b"\r\n":
+                      raise ValueError("Invalid bulk-string terminator")
+                  return value
+              if prefix == b"*":
+                  length = int(read_line(client))
+                  if length < 0:
+                      return None
+                  return [read_reply(client) for _ in range(length)]
+              raise ValueError(f"Unsupported RESP reply prefix: {prefix!r}")
+
+          def contains_integer(value, expected):
+              if isinstance(value, int):
+                  return value == expected
+              if isinstance(value, list):
+                  return any(contains_integer(item, expected) for item in value)
+              return False
+
+          path = sys.argv[1]
+          deadline = time.monotonic() + 30
+          while True:
+              try:
+                  client = socket.socket(socket.AF_UNIX)
+                  client.settimeout(2)
+                  client.connect(path)
+                  break
+              except OSError:
+                  if time.monotonic() >= deadline:
+                      raise
+                  time.sleep(0.1)
+
+          args = ["GRAPH.QUERY", "smoke", "RETURN 1 + 1"]
+          command = f"*{len(args)}\r\n"
+          for arg in args:
+              command += f"${len(arg.encode())}\r\n{arg}\r\n"
+          client.sendall(command.encode())
+          response = read_reply(client)
+          if not contains_integer(response, 2):
+              raise SystemExit(f"FalkorDB smoke query returned no result 2: {response!r}")
+          client.close()
+          PY
 
       - name: Update npm
         run: npm install -g npm@latest
 
       - name: Set package version
+        id: package-version
+        env:
+          VALKEY_VERSION: ${{ inputs.valkey_version }}
+          FALKORDB_VERSION: ${{ inputs.falkordb_version }}
+          PACKAGE_REVISION: ${{ inputs.package_revision }}
         run: |
           cd "packages/${{ matrix.platform }}"
-          # Derive version from Redis and FalkorDB versions
-          # Redis 8.6.2 + FalkorDB v4.18.3 -> 8.6.2-falkordb.4.18.3
-          FALKORDB_VERSION="${{ inputs.falkordb_version }}"
+          if [[ ! "$PACKAGE_REVISION" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Package revision must be a non-negative integer"
+            exit 1
+          fi
           FALKORDB_VERSION_CLEAN="${FALKORDB_VERSION#v}"
-          PACKAGE_VERSION="${{ inputs.redis_version }}-falkordb.${FALKORDB_VERSION_CLEAN}"
+          PACKAGE_VERSION="${VALKEY_VERSION}-falkordb.${FALKORDB_VERSION_CLEAN}"
+          if [[ "$PACKAGE_REVISION" != "0" ]]; then
+            PACKAGE_VERSION="${PACKAGE_VERSION}-build.${PACKAGE_REVISION}"
+          fi
           npm version "${PACKAGE_VERSION}" --no-git-tag-version
+          echo "package_version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Publish
+        env:
+          PACKAGE_NAME: "@falkordblite/${{ matrix.platform }}"
+          PACKAGE_VERSION: ${{ steps.package-version.outputs.package_version }}
         run: |
           cd "packages/${{ matrix.platform }}"
-          npm publish --access public --tag next --provenance
+          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version >/dev/null 2>&1; then
+            echo "Package version already exists; verifying the published artifact."
+          else
+            npm publish --access public --tag next --provenance
+          fi
+
+      - name: Verify published package is downloadable
+        env:
+          PACKAGE_NAME: "@falkordblite/${{ matrix.platform }}"
+          PACKAGE_VERSION: ${{ steps.package-version.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          PACKAGE_SLUG="${PACKAGE_NAME##*/}"
+          TARBALL_URL="https://registry.npmjs.org/${PACKAGE_NAME}/-/${PACKAGE_SLUG}-${PACKAGE_VERSION}.tgz"
+          TARBALL="$RUNNER_TEMP/platform-package.tgz"
+
+          for attempt in $(seq 1 90); do
+            if curl --fail --location --silent --header 'Cache-Control: no-cache' \
+              "${TARBALL_URL}?attempt=${attempt}" --output "$TARBALL"; then
+              break
+            fi
+            if [[ "$attempt" -eq 90 ]]; then
+              echo "::error::Published tarball is still unavailable: ${TARBALL_URL}"
+              exit 1
+            fi
+            sleep 10
+          done
+
+          EXPECTED_SHA="$(npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" dist.shasum)"
+          ACTUAL_SHA="$(shasum -a 1 "$TARBALL" | awk '{print $1}')"
+          [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]]
+          tar -tzf "$TARBALL" > "$RUNNER_TEMP/package-files.txt"
+          grep -Fx 'package/bin/valkey-server' "$RUNNER_TEMP/package-files.txt" >/dev/null
+          grep -Fx 'package/bin/falkordb.so' "$RUNNER_TEMP/package-files.txt" >/dev/null

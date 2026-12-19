@@ -50,8 +50,8 @@
     }
   },
   "optionalDependencies": {
-    "@falkordblite/linux-x64": "0.1.1",
-    "@falkordblite/darwin-arm64": "0.1.1"
+    "@falkordblite/darwin-arm64": "9.2.2-falkordb.6.4.0-build.2",
+    "@falkordblite/linux-x64": "9.2.2-falkordb.6.4.0-build.2"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
