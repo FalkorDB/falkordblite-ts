@@ -6,9 +6,7 @@ import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { registerServer, unregisterServer } from './cleanup.js';
 
-export interface ServerManagerOptions {
-  /** Absolute path to the valkey-server binary. */
-  valkeyServerPath: string;
+interface ServerManagerBaseOptions {
   /** Generated valkey.conf content. */
   config: string;
   /** Path to the Unix socket (must match the config). */
@@ -23,6 +21,21 @@ export interface ServerManagerOptions {
   inheritStdio?: boolean;
 }
 
+export type ServerManagerOptions = ServerManagerBaseOptions & (
+  {
+    /** Absolute path to the valkey-server binary. */
+    valkeyServerPath: string;
+    /** @deprecated Use `valkeyServerPath`. */
+    redisServerPath?: string;
+  } |
+  {
+    /** @deprecated Use `valkeyServerPath`. */
+    valkeyServerPath?: undefined;
+    /** Absolute path to a legacy Redis or Valkey binary. */
+    redisServerPath: string;
+  }
+);
+
 export class ServerManager {
   private process: ChildProcess | undefined;
   private configFilePath: string | undefined;
@@ -35,6 +48,12 @@ export class ServerManager {
 
   /** Start the valkey-server child process and wait until it's ready. */
   async start(): Promise<void> {
+    const serverPath =
+      this.options.valkeyServerPath ?? this.options.redisServerPath;
+    if (!serverPath) {
+      throw new Error('Either valkeyServerPath or redisServerPath is required');
+    }
+
     // Clean up a stale socket from a previous run if it exists.
     if (existsSync(this.options.socketPath)) {
       await unlink(this.options.socketPath);
@@ -53,7 +72,7 @@ export class ServerManager {
     }
 
     // Spawn valkey-server.
-    const child = spawn(this.options.valkeyServerPath, [this.configFilePath], {
+    const child = spawn(serverPath, [this.configFilePath], {
       stdio: this.options.inheritStdio
         ? 'inherit'
         : ['ignore', 'pipe', 'pipe'],

@@ -51,6 +51,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build Redis 8.10.3 for legacy persistence test
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == 22
+        run: |
+          set -euo pipefail
+          REDIS_VERSION=8.10.3
+          curl --fail --location --silent --show-error \
+            -o "redis-${REDIS_VERSION}.tar.gz" \
+            "https://github.com/redis/redis/archive/refs/tags/${REDIS_VERSION}.tar.gz"
+          tar xzf "redis-${REDIS_VERSION}.tar.gz"
+          cd "redis-${REDIS_VERSION}"
+          make redis-server -j"$(nproc)"
+          sudo install -m 0755 src/redis-server /usr/local/bin/redis-server
+
       - name: Build
         run: npm run build
 

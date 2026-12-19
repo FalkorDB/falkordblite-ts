@@ -90,6 +90,23 @@ describe('BinaryManager', () => {
       expect(() => bm.getValkeyServerPath()).toThrow('not found at');
     });
 
+    it('supports deprecated Redis path and method aliases', () => {
+      const bm = new BinaryManager({ redisServerPath: process.execPath });
+      expect(bm.getValkeyServerPath()).toBe(process.execPath);
+      expect(bm.getRedisServerPath()).toBe(process.execPath);
+      expect(BinaryManager.getRedisVersion(process.execPath)).toBeUndefined();
+    });
+
+    it('prefers valkeyServerPath when both path options are supplied', () => {
+      const bm = new BinaryManager({
+        valkeyServerPath: '/primary/valkey-server',
+        redisServerPath: '/legacy/redis-server',
+      });
+      expect(() => bm.getValkeyServerPath()).toThrow(
+        'valkey-server not found at: /primary/valkey-server',
+      );
+    });
+
     it('user-provided falkordb module path takes highest priority', () => {
       // Resolve the real module path first
       const real = new BinaryManager();
@@ -147,6 +164,18 @@ describe('BinaryManager', () => {
 
   describe('ensureBinaries', () => {
     const hasValkeyInPath = () => BinaryManager.findInSystemPath('valkey-server');
+
+    it('returns the deprecated redisServerPath alongside valkeyServerPath', async () => {
+      const modulePath = new BinaryManager().getFalkorDBModulePath();
+      const bm = new BinaryManager({
+        valkeyServerPath: process.execPath,
+        falkordbModulePath: modulePath,
+      });
+      const paths = await bm.ensureBinaries();
+
+      expect(paths.redisServerPath).toBe(paths.valkeyServerPath);
+      expect(paths.valkeyServerPath).toBe(process.execPath);
+    });
 
     (hasValkeyInPath() ? it : it.skip)('returns valid paths for both binaries', async () => {
       const bm = new BinaryManager();

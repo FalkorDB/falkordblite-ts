@@ -36,6 +36,8 @@ interface PlatformMeta {
 export interface BinaryManagerOptions {
   /** Custom path to a valkey-server binary. Takes highest priority. */
   valkeyServerPath?: string;
+  /** @deprecated Use `valkeyServerPath`. */
+  redisServerPath?: string;
   /** Custom path to a FalkorDB module (.so). Takes highest priority. */
   falkordbModulePath?: string;
   /** Directory to store downloaded binaries. Defaults to <package-root>/bin. */
@@ -46,6 +48,8 @@ export interface BinaryManagerOptions {
 
 export interface BinaryPaths {
   valkeyServerPath: string;
+  /** @deprecated Use `valkeyServerPath`. */
+  redisServerPath: string;
   falkordbModulePath: string;
 }
 
@@ -77,7 +81,8 @@ export class BinaryManager {
   private readonly userModulePath?: string;
 
   constructor(options?: BinaryManagerOptions) {
-    this.userValkeyServerPath = options?.valkeyServerPath;
+    this.userValkeyServerPath =
+      options?.valkeyServerPath ?? options?.redisServerPath;
     this.userModulePath = options?.falkordbModulePath;
     this.falkordbVersion = options?.falkordbVersion ?? FALKORDB_VERSION;
     this.binDir = options?.binDir ?? join(__dirname, '..', 'bin');
@@ -130,6 +135,11 @@ export class BinaryManager {
     }
   }
 
+  /** @deprecated Use `getServerVersion`. */
+  static getRedisVersion(redisServerPath: string): number[] | undefined {
+    return BinaryManager.getServerVersion(redisServerPath);
+  }
+
   // -----------------------------------------------------------------------
   // Public API
   // -----------------------------------------------------------------------
@@ -145,7 +155,11 @@ export class BinaryManager {
   async ensureBinaries(): Promise<BinaryPaths> {
     const falkordbModulePath = await this.ensureFalkorDBModule();
     const valkeyServerPath = this.resolveValkeyServer();
-    return { valkeyServerPath, falkordbModulePath };
+    return {
+      valkeyServerPath,
+      redisServerPath: valkeyServerPath,
+      falkordbModulePath,
+    };
   }
 
   /**
@@ -153,6 +167,11 @@ export class BinaryManager {
    * @throws {Error} If valkey-server is not found in the configured path, packaged binaries, or system PATH.
    */
   getValkeyServerPath(): string {
+    return this.resolveValkeyServer();
+  }
+
+  /** @deprecated Use `getValkeyServerPath`. */
+  getRedisServerPath(): string {
     return this.resolveValkeyServer();
   }
 

@@ -64,14 +64,59 @@ jobs:
 
           chmod +x "${FALKORDB_SO}"
 
-      - name: Verify valkey-server
+      - name: Verify Valkey and FalkorDB module
         env:
           EXPECTED_VALKEY_VERSION: ${{ inputs.valkey_version }}
         run: |
           set -euo pipefail
-          version="$(./packages/${{ matrix.platform }}/bin/valkey-server --version)"
+          VALKEY_BIN="$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/valkey-server"
+          FALKORDB_SO="$GITHUB_WORKSPACE/packages/${{ matrix.platform }}/bin/falkordb.so"
+          version="$("$VALKEY_BIN" --version)"
           echo "$version"
           [[ "$version" == "Valkey server v=${EXPECTED_VALKEY_VERSION} "* ]]
+          test -x "$FALKORDB_SO"
+          TMP_DIR="$(mktemp -d)"
+          SERVER_PID=''
+          cleanup() {
+            if [[ -n "$SERVER_PID" ]]; then
+              kill "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+            rm -rf "$TMP_DIR"
+          }
+          trap cleanup EXIT
+          "$VALKEY_BIN" --port 0 --unixsocket "$TMP_DIR/valkey.sock" \
+            --dir "$TMP_DIR" --save '' --loadmodule "$FALKORDB_SO" \
+            >"$TMP_DIR/server.log" 2>&1 &
+          SERVER_PID=$!
+          python3 - "$TMP_DIR/valkey.sock" <<'PY'
+          import socket
+          import sys
+          import time
+
+          path = sys.argv[1]
+          deadline = time.monotonic() + 30
+          while True:
+              try:
+                  client = socket.socket(socket.AF_UNIX)
+                  client.settimeout(2)
+                  client.connect(path)
+                  break
+              except OSError:
+                  if time.monotonic() >= deadline:
+                      raise
+                  time.sleep(0.1)
+
+          args = ["GRAPH.QUERY", "smoke", "RETURN 1 + 1"]
+          command = f"*{len(args)}\r\n"
+          for arg in args:
+              command += f"${len(arg.encode())}\r\n{arg}\r\n"
+          client.sendall(command.encode())
+          response = client.recv(65536)
+          if response.startswith(b"-") or b":2\r\n" not in response:
+              raise SystemExit(f"FalkorDB smoke query failed: {response!r}")
+          client.close()
+          PY
 
       - name: Update npm
         run: npm install -g npm@latest

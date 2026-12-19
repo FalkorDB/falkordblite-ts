@@ -34,6 +34,20 @@ module.
 
 The platform packages bundle Valkey 9.2.2 and FalkorDB 6.4.0.
 
+Valkey 9.2.2 cannot load RDB snapshots written by the previously bundled Redis
+8.10.3. To open an existing persistent directory, continue using Redis 8.10.3
+by passing its executable through the deprecated `redisServerPath` option:
+
+```ts
+const db = await FalkorDB.open({
+  path: './existing-data',
+  redisServerPath: '/path/to/redis-server',
+});
+```
+
+Do not open and save that directory with Valkey 9.2.2; its RDB format is
+incompatible. Keep a backup before switching engines.
+
 If you also want to connect to remote servers, install the upstream client:
 
 ```bash

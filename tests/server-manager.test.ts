@@ -56,6 +56,22 @@ describe('ServerManager', () => {
       expect(server.isRunning()).toBe(false);
     });
 
+    it('accepts the deprecated redisServerPath option', async () => {
+      const dbDir = await makeTempDir();
+      const { config, socketPath } = makeConfig(dbDir);
+
+      const server = new ServerManager({
+        redisServerPath: valkeyServerPath,
+        config,
+        socketPath,
+      });
+      onCleanup(() => server.stop());
+
+      await server.start();
+      expect(server.isRunning()).toBe(true);
+      await server.stop();
+    });
+
     it('cleans up the socket file after stop', async () => {
       const dbDir = await makeTempDir();
       const { config, socketPath } = makeConfig(dbDir);

@@ -74,6 +74,21 @@ function packagedValkeyServer(): string | undefined {
   }
 }
 
+function legacyRedisServer(): string | undefined {
+  try {
+    const key = BinaryManager.detectPlatform();
+    const bin = join(
+      dirname(require.resolve(`@falkordblite/${key}/package.json`)),
+      'bin',
+      'redis-server',
+    );
+    if (existsSync(bin)) return bin;
+  } catch {
+    // Platform package is optional.
+  }
+  return BinaryManager.findInSystemPath('redis-server');
+}
+
 const packagedValkey = packagedValkeyServer();
 
 (packagedValkey ? describe : describe.skip)('platform package Valkey', () => {
@@ -259,6 +274,34 @@ describe('persistence', () => {
 
     await db2.close();
   });
+
+  const legacyRedisPath = legacyRedisServer();
+  (legacyRedisPath ? it : it.skip)(
+    'reopens Redis 8.10 snapshots with the legacy Redis path',
+    async () => {
+      const dbPath = await makeTempDir('falkordblite-redis-persist-');
+      const db1 = await openTracked({
+        path: dbPath,
+        redisServerPath: legacyRedisPath,
+      });
+      await db1.selectGraph('legacy').query('CREATE (:Item {id: 42})');
+      await db1.close();
+
+      await expect(FalkorDB.open({ path: dbPath })).rejects.toThrow(
+        /RDB format version 15/,
+      );
+
+      const db2 = await openTracked({
+        path: dbPath,
+        redisServerPath: legacyRedisPath,
+      });
+      const result = await db2.selectGraph('legacy').query(
+        'MATCH (i:Item) RETURN i.id',
+      );
+      expect(result.data).toEqual([{ 'i.id': 42 }]);
+      await db2.close();
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
