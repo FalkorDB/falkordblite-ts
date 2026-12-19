@@ -93,11 +93,12 @@ Returns: `Promise<FalkorDB>`
 ### Graph API (from `falkordb`)
 
 `selectGraph()` returns the exact `Graph` type from the `falkordb` package, and
-its methods follow the upstream v7 API. Compared with v6, query replies expose
-`stats` instead of raw `metadata` lines, `explain()` and `profile()` return an
-`ExecutionPlan`, and `copy()` returns the new `Graph`. See the upstream
-[v6-to-v7 migration guide](https://github.com/FalkorDB/falkordb-ts/blob/main/MIGRATION.md)
-and client docs for details.
+its methods follow the upstream v7 client API. Compared with v6, query replies
+expose `stats` and optional `headers` instead of raw `metadata` lines,
+`explain()` and `profile()` return an `ExecutionPlan`, `copy()` returns the new
+`Graph`, and vector index creation takes an options object. See the upstream
+[v6-to-v7 migration guide](https://github.com/FalkorDB/falkordb-ts/blob/7.1.1/MIGRATION.md)
+for details. The client version is independent of the embedded FalkorDB module version.
 
 ### Advanced exports
 

@@ -39,10 +39,10 @@
   "author": "FalkorDB",
   "license": "MIT",
   "dependencies": {
-    "falkordb": "^7.0.1"
+    "falkordb": "^7.1.1"
   },
   "peerDependencies": {
-    "falkordb": "^7.0.1"
+    "falkordb": "^7.1.1"
   },
   "peerDependenciesMeta": {
     "falkordb": {
