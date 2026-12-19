@@ -96,6 +96,7 @@ These are not required for normal usage but can help with custom embedding.
 | --- | --- | --- | --- |
 | `path` | `string` | temp dir | Data directory for persistence. If set, periodic snapshots are enabled. |
 | `valkeyServerPath` | `string` | auto | Custom valkey-server binary path. |
+| `redisServerPath` | `string` | auto | Deprecated alias for `valkeyServerPath`. |
 | `modulePath` | `string` | auto | Custom FalkorDB module (.so) path. |
 | `maxMemory` | `string` | unset | Redis maxmemory, e.g. `"256mb"`. |
 | `logLevel` | `'debug' \| 'verbose' \| 'notice' \| 'warning'` | unset | Redis log level. |

@@ -52,6 +52,12 @@ describe('ephemeral mode', () => {
       await db.close();
     }
   });
+
+  it('honors the deprecated redisServerPath option', async () => {
+    await expect(
+      FalkorDB.open({ redisServerPath: '/nonexistent/valkey-server' }),
+    ).rejects.toThrow('valkey-server not found at: /nonexistent/valkey-server');
+  });
 });
 
 // ---------------------------------------------------------------------------

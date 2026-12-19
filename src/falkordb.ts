@@ -17,6 +17,8 @@ export interface FalkorDBLiteOptions {
   path?: string;
   /** Custom valkey-server binary path. */
   valkeyServerPath?: string;
+  /** @deprecated Use `valkeyServerPath`. */
+  redisServerPath?: string;
   /** Custom FalkorDB module (.so) path. */
   modulePath?: string;
   /** Memory limit, e.g. "256mb". */
@@ -75,7 +77,7 @@ export class FalkorDB {
 
     // 1. Resolve binaries (downloads FalkorDB module if needed)
     const bm = new BinaryManager({
-      valkeyServerPath: opts.valkeyServerPath,
+      valkeyServerPath: opts.valkeyServerPath ?? opts.redisServerPath,
       falkordbModulePath: opts.modulePath,
       falkordbVersion: opts.falkordbVersion,
     });
