@@ -12,6 +12,7 @@ module.exports = {
   },
   transform: {
     '^.+\\.ts$': ['ts-jest', {
+      tsconfig: { types: ['jest', 'node'] },
       diagnostics: { ignoreCodes: [151002] },
     }],
   },
