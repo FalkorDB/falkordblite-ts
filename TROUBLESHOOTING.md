@@ -32,6 +32,21 @@ If the module is not found:
   const db = await FalkorDB.open({ modulePath: '/path/to/falkordb.so' });
   ```
 
+## Linux: `GLIBC_2.38' not found
+
+The bundled Linux binaries need glibc 2.38 or later. Check your version with
+`ldd --version`.
+
+- Debian 13 (glibc 2.41) and Ubuntu 24.04 (2.39) work
+- Debian 12 (2.36) and Ubuntu 22.04 (2.35) are too old
+- Alpine uses musl instead of glibc and is not supported
+
+In Docker, choose a Debian 13 image explicitly, such as `node:22-trixie` or
+`node:22-trixie-slim`. Some default Node.js images are based on Debian 12.
+
+Installing Valkey yourself is not enough, because the FalkorDB module has the
+same requirement.
+
 ## Download failures
 
 - Check your network/proxy settings and retry `npm run postinstall`.

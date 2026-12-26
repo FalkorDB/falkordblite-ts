@@ -177,6 +177,29 @@ jobs:
           client.close()
           PY
 
+      - name: Verify Linux runtime requirements
+        if: matrix.platform == 'linux-x64'
+        env:
+          # Documented in README.md, TROUBLESHOOTING.md and src/glibc-hint.ts.
+          MAX_GLIBC: '2.38'
+        run: |
+          set -euo pipefail
+          BIN_DIR="packages/${{ matrix.platform }}/bin"
+          for binary in valkey-server falkordb.so; do
+            required="$(objdump -T "${BIN_DIR}/${binary}" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)"
+            required="${required#GLIBC_}"
+            echo "${binary} requires glibc ${required}"
+            if [[ "$(printf '%s\n' "$required" "$MAX_GLIBC" | sort -V | tail -n 1)" != "$MAX_GLIBC" ]]; then
+              echo "::error::${binary} requires glibc ${required}, newer than the documented ${MAX_GLIBC}"
+              exit 1
+            fi
+          done
+
+          npm ci --ignore-scripts
+          npm run build
+          docker run --rm --volume "$PWD:/repo:ro" --workdir /repo node:22-trixie-slim \
+            node tests/platform-smoke.js "$BIN_DIR"
+
       - name: Update npm
         run: npm install -g npm@latest
 
