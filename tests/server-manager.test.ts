@@ -56,6 +56,25 @@ describe('ServerManager', () => {
       expect(server.isRunning()).toBe(false);
     });
 
+    it('explains a glibc mismatch when the server cannot start', async () => {
+      const dbDir = await makeTempDir();
+      const { config, socketPath } = makeConfig(dbDir);
+      const incompatible = join(dbDir, 'valkey-server');
+      await writeFile(
+        incompatible,
+        `#!/bin/sh\necho "libc.so.6: version \\\`GLIBC_2.38' not found" >&2\nexit 1\n`,
+        { mode: 0o755 },
+      );
+
+      const server = new ServerManager({
+        valkeyServerPath: incompatible,
+        config,
+        socketPath,
+      });
+
+      await expect(server.start()).rejects.toThrow(/require glibc 2\.38 or later/);
+    });
+
     it('accepts the deprecated redisServerPath option', async () => {
       const dbDir = await makeTempDir();
       const { config, socketPath } = makeConfig(dbDir);

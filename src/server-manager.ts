@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { registerServer, unregisterServer } from './cleanup.js';
+import { glibcHint } from './glibc-hint.js';
 
 interface ServerManagerBaseOptions {
   /** Generated valkey.conf content. */
@@ -110,9 +111,10 @@ export class ServerManager {
             ),
           );
         } else {
+          const hint = glibcHint(stdout + stderr);
           reject(
             new Error(
-              `valkey-server exited with code ${code} before becoming ready.\nstdout: ${stdout}\nstderr: ${stderr}`,
+              `valkey-server exited with code ${code} before becoming ready.\n${hint && `${hint}\n`}stdout: ${stdout}\nstderr: ${stderr}`,
             ),
           );
         }

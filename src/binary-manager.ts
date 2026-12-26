@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { get as httpsGet } from 'node:https';
 import { get as httpGet } from 'node:http';
 import { pipeline } from 'node:stream/promises';
+import { glibcHint } from './glibc-hint.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -132,6 +133,26 @@ export class BinaryManager {
       return match ? match.slice(1).map(Number) : undefined;
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * Check that a valkey-server binary runs on this system.
+   * @throws {Error} With the reason if it does not.
+   */
+  static verifyServerRuns(valkeyServerPath: string): void {
+    try {
+      execFileSync(valkeyServerPath, ['--version'], {
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 5_000,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const hint = glibcHint(message);
+      throw new Error(
+        `valkey-server cannot run on this system: ${message.trim()}${hint && `\n${hint}`}`,
+      );
     }
   }
 

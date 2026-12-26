@@ -61,6 +61,37 @@ describe('BinaryManager', () => {
   });
 
   // -----------------------------------------------------------------------
+  // Server check
+  // -----------------------------------------------------------------------
+
+  describe('verifyServerRuns', () => {
+    async function fakeServer(script: string): Promise<string> {
+      const path = join(await makeTempDir(), 'valkey-server');
+      await writeFile(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      return path;
+    }
+
+    it('accepts a binary that runs', async () => {
+      const path = await fakeServer('echo "Valkey server v=9.2.2"');
+      expect(() => BinaryManager.verifyServerRuns(path)).not.toThrow();
+    });
+
+    it('explains a glibc mismatch', async () => {
+      const path = await fakeServer(
+        `echo "libc.so.6: version \\\`GLIBC_2.38' not found" >&2; exit 1`,
+      );
+      expect(() => BinaryManager.verifyServerRuns(path)).toThrow(
+        /GLIBC_2\.38' not found[\s\S]*require glibc 2\.38 or later/,
+      );
+    });
+
+    it('does not blame glibc for other failures', async () => {
+      const path = await fakeServer('echo "some other problem" >&2; exit 1');
+      expect(() => BinaryManager.verifyServerRuns(path)).toThrow(/some other problem\s*$/);
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // FALKORDB_VERSION constant
   // -----------------------------------------------------------------------
 
@@ -244,6 +275,7 @@ describe('BinaryManager', () => {
       const packageDir = join(dir, 'node_modules', '@falkordblite', key);
       const packagedModule = join(packageDir, 'bin', 'falkordb.so');
       await copyFile(join(__dirname, '..', 'src', 'binary-manager.ts'), isolatedSource);
+      await copyFile(join(__dirname, '..', 'src', 'glibc-hint.ts'), join(dir, 'glibc-hint.ts'));
       await mkdir(dirname(packagedModule), { recursive: true });
       const packageJson = join(packageDir, 'package.json');
       const cachedMatchingModule = cachedModulePath(join(dir, 'cache'), 'v6.2.1');

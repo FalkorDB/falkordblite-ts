@@ -21,7 +21,11 @@ await db.close();
 
 ## Installation
 
-Requires Node.js 22 or later.
+Requires Node.js 22 or later, on macOS arm64 or Linux x64.
+
+On Linux, the bundled binaries need glibc 2.38 or later, such as Debian 13 or
+Ubuntu 24.04. Debian 12 is too old, and so are Docker images based on it. Use a
+Debian 13 image such as `node:22-trixie` instead.
 
 ```bash
 npm install falkordblite

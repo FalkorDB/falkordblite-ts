@@ -22,6 +22,7 @@ async function main() {
   try {
     const manager = new BinaryManager();
     const paths = await manager.ensureBinaries();
+    BinaryManager.verifyServerRuns(paths.valkeyServerPath);
 
     console.log('falkordblite: Binary setup complete.');
     console.log(`  valkey-server:   ${paths.valkeyServerPath}`);
